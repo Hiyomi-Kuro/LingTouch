@@ -318,5 +318,5 @@
     <string name="task_thinking_hide">思考过程 ▾</string>
     <string name="task_thinking_waiting">等待模型返回思考内容…</string>
     <string name="chat_default_model_name">default</string>
-    <string name="chat_vision_hint">当前模型不支持图片输入，操控将依赖 OCR 坐标；可在设置中选择视觉模型。</string>
+    <string name="chat_vision_hint">当前未启用可接收截图的视觉模型，操控将依赖 OCR 坐标；请在设置中选择视觉模型并开启截图发送。</string>
 </resources>

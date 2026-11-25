@@ -135,7 +135,8 @@ class HomeController(
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { app.agent.state.collect { onAgentState(it) } }
-                launch { app.catalog.models.collect { renderChips() } }
+                launch { app.catalog.models.collect { renderChips(); renderPermissionHint() } }
+                launch { app.settings.state.collect { renderChips(); renderPermissionHint() } }
                 launch { AccessibilityBridge.connected.collect { renderPermissionHint() } }
             }
         }
@@ -704,11 +705,14 @@ class HomeController(
     private fun renderPermissionHint() {
         val configured = app.settings.hasApiKey.value
         val a11y = AccessibilityBridge.isConnected()
-        val model = modelOverride.ifBlank { app.settings.state.value.model }
+        val config = app.settings.state.value
+        val model = modelOverride.ifBlank { config.model }
+        val visionInputEnabled = config.sendScreenshots &&
+            (app.catalog.find(model)?.vision == true || config.visionModel.isNotBlank())
         val hint = when {
             !configured -> activity.getString(R.string.chat_permission_api)
             mode == ChatMode.CONTROL && !a11y -> activity.getString(R.string.chat_permission_accessibility)
-            mode == ChatMode.CONTROL && model.isNotBlank() && app.catalog.find(model)?.vision != true ->
+            mode == ChatMode.CONTROL && model.isNotBlank() && !visionInputEnabled ->
                 activity.getString(R.string.chat_vision_hint)
             else -> if (model.isBlank()) activity.getString(R.string.chat_model_empty) else ""
         }

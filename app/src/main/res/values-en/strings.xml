@@ -319,5 +319,5 @@
     <string name="task_thinking_hide">Thinking ▾</string>
     <string name="task_thinking_waiting">Waiting for model reasoning…</string>
     <string name="chat_default_model_name">default</string>
-    <string name="chat_vision_hint">The current model does not accept images; control mode will rely on OCR coordinates. Choose a vision model in Settings.</string>
+    <string name="chat_vision_hint">No screenshot-capable vision model is enabled; control mode will rely on OCR coordinates. Choose a vision model and enable screenshot sharing in Settings.</string>
 </resources>

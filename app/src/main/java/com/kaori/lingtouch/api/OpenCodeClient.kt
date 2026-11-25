@@ -504,7 +504,9 @@ class OpenCodeClient(private val settings: SettingsRepository) {
             val name = item.optString("name").ifBlank { item.optString("display_name").ifBlank { id } }
             val caps = item.optJSONObject("capabilities")
             var vision = caps?.optBoolean("vision", false) ?: false
-            val modalities = item.optJSONArray("input_modalities") ?: item.optJSONArray("modalities")
+            val modalities = item.optJSONArray("input_modalities")
+                ?: item.optJSONArray("modalities")
+                ?: item.optJSONObject("modalities")?.optJSONArray("input")
             if (modalities != null) {
                 for (m in 0 until modalities.length()) {
                     if (modalities.optString(m).contains("image", ignoreCase = true)) vision = true
