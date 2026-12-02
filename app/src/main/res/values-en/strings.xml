@@ -258,6 +258,8 @@
     <string name="chat_export">Export</string>
     <string name="chat_new">New</string>
     <string name="chat_input_hint">Message the model, use @ to reference…</string>
+    <string name="chat_input_edit_title">Edit message</string>
+    <string name="chat_input_edit_hint">Edit multiline text with no character limit. Save to return to the input box, then tap Send.</string>
     <string name="chat_ref_symbol">@</string>
     <string name="chat_ref_add">Add reference</string>
     <string name="chat_send">Send</string>
@@ -320,4 +322,14 @@
     <string name="task_thinking_waiting">Waiting for model reasoning…</string>
     <string name="chat_default_model_name">default</string>
     <string name="chat_vision_hint">No screenshot-capable vision model is enabled; control mode will rely on OCR coordinates. Choose a vision model and enable screenshot sharing in Settings.</string>
+    <string name="settings_work_tool_budget">Work mode tool-call limit per task (5–500)</string>
+    <string name="work_run_paused">Work task paused</string>
+    <string name="work_run_interrupted">An interrupted work task was found</string>
+    <string name="work_run_resume">Resume previous task</string>
+    <string name="work_run_pause">Pause</string>
+    <string name="work_run_resumed">Work task resumed</string>
+    <string name="work_run_stopped">Work task stopped</string>
+    <string name="work_confirm_change">Confirm file change</string>
+    <string name="work_confirm_apply">Apply changes</string>
+    <string name="work_run_waiting">Waiting for file change confirmation</string>
 </resources>

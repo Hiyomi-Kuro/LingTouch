@@ -77,6 +77,7 @@ class SettingsRepository(context: Context, private val secure: SecureStore) {
             toolTimeoutSeconds = prefs.getInt(KEY_TOOL_TIMEOUT, defaults.toolTimeoutSeconds),
             maxSteps = prefs.getInt(KEY_MAX_STEPS, defaults.maxSteps),
             maxRetries = prefs.getInt(KEY_MAX_RETRIES, defaults.maxRetries),
+            workMaxToolCalls = prefs.getInt(KEY_WORK_MAX_CALLS, defaults.workMaxToolCalls),
             sendScreenshots = prefs.getBoolean(KEY_SEND_SCREENSHOTS, defaults.sendScreenshots),
             ocrEnabled = prefs.getBoolean(KEY_OCR, defaults.ocrEnabled),
             autoCleanup = prefs.getBoolean(KEY_AUTO_CLEANUP, defaults.autoCleanup),
@@ -98,7 +99,8 @@ class SettingsRepository(context: Context, private val secure: SecureStore) {
         timeoutSeconds = AppSettings.clampTimeout(value.timeoutSeconds),
         toolTimeoutSeconds = AppSettings.clampToolTimeout(value.toolTimeoutSeconds),
         maxSteps = AppSettings.clampSteps(value.maxSteps),
-        maxRetries = AppSettings.clampRetries(value.maxRetries)
+        maxRetries = AppSettings.clampRetries(value.maxRetries),
+        workMaxToolCalls = AppSettings.clampWorkToolCalls(value.workMaxToolCalls)
     )
 
     private fun persist(s: AppSettings) {
@@ -112,6 +114,7 @@ class SettingsRepository(context: Context, private val secure: SecureStore) {
             .putInt(KEY_TOOL_TIMEOUT, s.toolTimeoutSeconds)
             .putInt(KEY_MAX_STEPS, s.maxSteps)
             .putInt(KEY_MAX_RETRIES, s.maxRetries)
+            .putInt(KEY_WORK_MAX_CALLS, s.workMaxToolCalls)
             .putBoolean(KEY_SEND_SCREENSHOTS, s.sendScreenshots)
             .putBoolean(KEY_OCR, s.ocrEnabled)
             .putBoolean(KEY_AUTO_CLEANUP, s.autoCleanup)
@@ -140,6 +143,7 @@ class SettingsRepository(context: Context, private val secure: SecureStore) {
         const val KEY_TOOL_TIMEOUT = "tool_timeout"
         const val KEY_MAX_STEPS = "max_steps"
         const val KEY_MAX_RETRIES = "max_retries"
+        const val KEY_WORK_MAX_CALLS = "work_max_tool_calls"
         const val KEY_SEND_SCREENSHOTS = "send_screenshots"
         const val KEY_OCR = "ocr_enabled"
         const val KEY_AUTO_CLEANUP = "auto_cleanup"

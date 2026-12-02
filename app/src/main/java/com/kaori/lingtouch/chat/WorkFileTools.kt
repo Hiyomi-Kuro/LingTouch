@@ -14,7 +14,7 @@ import java.io.ByteArrayOutputStream
  * by the model is relative to that tree and `..` is rejected, so the agent can never escape
  * the chosen working directory.
  */
-class WorkFileTools(private val context: Context, private val treeUri: Uri) {
+class WorkFileTools(internal val context: Context, internal val treeUri: Uri, internal val formats: WorkspaceFormats? = null) {
 
     data class WorkFile(
         val path: String,
@@ -24,7 +24,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         val mime: String
     )
 
-    private data class Entry(
+    internal data class Entry(
         val docId: String,
         val name: String,
         val mime: String,
@@ -35,14 +35,15 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         val isDir: Boolean get() = mime == Document.MIME_TYPE_DIR
     }
 
-    private val resolver get() = context.contentResolver
-    private val rootId: String = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
+    internal val resolver get() = context.contentResolver
+    internal val rootId: String = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
         .getOrElse { throw IllegalArgumentException("工作目录授权无效，请重新选择") }
 
-    suspend fun list(path: String): List<WorkFile> = withContext(Dispatchers.IO) {
+    suspend fun list(path: String, pattern: String = "*"): List<WorkFile> = withContext(Dispatchers.IO) {
         val dir = resolve(path)
         if (!dir.isDir) throw IllegalStateException("不是目录：$path")
         children(dir.docId)
+            .filter { pattern == "*" || globMatches(it.name, pattern) }
             .sortedWith(compareByDescending<Entry> { it.isDir }.thenBy { it.name.lowercase() })
             .map { toWorkFile(it, normalize(path)) }
     }
@@ -74,6 +75,10 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         withContext(Dispatchers.IO) {
             val entry = resolve(path)
             if (entry.isDir) throw IllegalStateException("$path 是目录，请使用 list_files")
+            if (encoding.trim().equals("auto", true) && formats?.supports(entry.name) == true) {
+                val formatted = formats.read(entry.uri, entry.name)
+                return@withContext if (formatted.length > maxBytes) formatted.take(maxBytes) + "\n[格式预览已限制为 $maxBytes 个字符]" else formatted
+            }
             val bytes = readLimited(entry, maxBytes)
             val truncated = entry.size > bytes.size
             val suffix = if (truncated) "\n\n[已截断：原文件 ${entry.size} 字节]" else ""
@@ -112,6 +117,8 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val entry = resolve(path)
+                    val formatted = if (formats?.supports(entry.name) == true) formats.read(entry.uri, entry.name) else null
+                    if (formatted != null) return@runCatching if (formatted.length > maxChars) formatted.take(maxChars) + "\n…（已截断）" else formatted
                 if (entry.isDir) {
                     "目录 $path"
                 } else {
@@ -142,7 +149,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
                     .getOrElse { throw IllegalArgumentException("base64 内容无效：${it.message}") }
                 else -> content.toByteArray(Charsets.UTF_8)
             }
-            if (bytes.size > 4 * 1024 * 1024) throw IllegalStateException("单次写入不能超过 4MB")
+            if (bytes.size > 16 * 1024 * 1024) throw IllegalStateException("单次写入不能超过 16MB")
             val target = existing?.uri ?: createFile(parent, name, path)
             val stream = runCatching { resolver.openOutputStream(target, "wt") }.getOrNull()
                 ?: resolver.openOutputStream(target, "w")
@@ -216,9 +223,27 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
             else output.append("\n共 $matches 处匹配（已扫描 $files 个文件）").toString()
         }
 
+    private fun globMatches(value: String, pattern: String): Boolean {
+        val candidates = if (pattern.startsWith("**/")) listOf(pattern, pattern.removePrefix("**/")) else listOf(pattern)
+        return candidates.any { candidate ->
+            val regex = buildString {
+                append('^')
+                candidate.forEach { char ->
+                    when (char) {
+                        '*' -> append(".*")
+                        '?' -> append('.')
+                        else -> append(Regex.escape(char.toString()))
+                    }
+                }
+                append('$')
+            }
+            runCatching { Regex(regex, RegexOption.IGNORE_CASE).matches(value) }.getOrDefault(false)
+        }
+    }
+
     // -------------------------------------------------------------- internals
 
-    private fun resolve(path: String): Entry {
+    internal fun resolve(path: String): Entry {
         val normalized = normalize(path)
         var current = rootEntry()
         if (normalized.isEmpty()) return current
@@ -230,7 +255,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         return current
     }
 
-    private fun rootEntry(): Entry {
+    internal fun rootEntry(): Entry {
         val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
         val projection = arrayOf(
             Document.COLUMN_DISPLAY_NAME,
@@ -253,7 +278,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         return Entry(rootId, "工作目录", Document.MIME_TYPE_DIR, 0, 0, uri)
     }
 
-    private fun children(docId: String): List<Entry> {
+    internal fun children(docId: String): List<Entry> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
         val projection = arrayOf(
             Document.COLUMN_DOCUMENT_ID,
@@ -289,7 +314,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
      * possible, then verify the real display name reported by the provider and rename if
      * it still rewrote the name.
      */
-    private fun createFile(parent: Entry, name: String, requestedPath: String): Uri {
+    internal fun createFile(parent: Entry, name: String, requestedPath: String): Uri {
         val created = DocumentsContract.createDocument(resolver, parent.uri, mimeFor(name), name)
             ?: throw IllegalStateException("系统拒绝创建文件 $requestedPath（工作目录可能只读）")
         val actualName = displayNameOf(created)
@@ -310,14 +335,14 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         )
     }
 
-    private fun displayNameOf(uri: Uri): String =
+    internal fun displayNameOf(uri: Uri): String =
         runCatching {
             resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else ""
             }.orEmpty()
         }.getOrDefault("")
 
-    private fun ensureDirectory(path: String): Entry {
+    internal fun ensureDirectory(path: String): Entry {
         val normalized = normalize(path)
         var current = rootEntry()
         if (normalized.isEmpty()) return current
@@ -342,7 +367,7 @@ class WorkFileTools(private val context: Context, private val treeUri: Uri) {
         return current
     }
 
-    private fun readLimited(entry: Entry, maxBytes: Int): ByteArray {
+    internal fun readLimited(entry: Entry, maxBytes: Int): ByteArray {
         resolver.openInputStream(entry.uri)?.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(8_192)

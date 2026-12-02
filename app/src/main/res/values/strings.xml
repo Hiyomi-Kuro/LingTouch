@@ -258,6 +258,8 @@
     <string name="chat_export">导出</string>
     <string name="chat_new">新对话</string>
     <string name="chat_input_hint">输入消息，支持 @ 引用…</string>
+    <string name="chat_input_edit_title">编辑消息</string>
+    <string name="chat_input_edit_hint">支持多行编辑长文本，字数不限；保存后返回输入框，再点击发送。</string>
     <string name="chat_ref_symbol">@</string>
     <string name="chat_ref_add">添加引用</string>
     <string name="chat_send">发送</string>
@@ -319,4 +321,14 @@
     <string name="task_thinking_waiting">等待模型返回思考内容…</string>
     <string name="chat_default_model_name">default</string>
     <string name="chat_vision_hint">当前未启用可接收截图的视觉模型，操控将依赖 OCR 坐标；请在设置中选择视觉模型并开启截图发送。</string>
+    <string name="settings_work_tool_budget">工作模式单任务工具调用上限（5–500）</string>
+    <string name="work_run_paused">工作任务已暂停</string>
+    <string name="work_run_interrupted">发现上次中断的工作任务</string>
+    <string name="work_run_resume">继续上次任务</string>
+    <string name="work_run_pause">暂停</string>
+    <string name="work_run_resumed">工作任务已继续</string>
+    <string name="work_run_stopped">工作任务已停止</string>
+    <string name="work_confirm_change">确认文件修改</string>
+    <string name="work_confirm_apply">应用修改</string>
+    <string name="work_run_waiting">等待确认文件操作</string>
 </resources>

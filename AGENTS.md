@@ -12,7 +12,7 @@
 - 语言与形态：Kotlin、原生 Android SDK、XML 视图、Material 风格、单 `app` 模块 + 分包架构
 - 构建工具：Gradle Wrapper（版本以 `gradle/wrapper/gradle-wrapper.properties` 为准）
 - 最低支持系统：Android 10（API 29）；编译 SDK 以 `app/build.gradle` 为准
-- 最终产物：`app/build/outputs/apk/debug/app-debug.apk`，并复制一份到项目根目录 `app-debug.apk`
+- 最终产物：`app/build/outputs/apk/debug/app-debug.apk`。默认不复制或更新项目根目录的 `app-debug.apk`；仅在用户明确要求时才更新根目录副本。
 
 项目路径不得迁移。禁止在其它目录建立影子项目替代正式项目。
 

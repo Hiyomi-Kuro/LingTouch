@@ -6,6 +6,9 @@ import com.kaori.lingtouch.agent.AgentEngine
 import com.kaori.lingtouch.agent.ConfirmationBroker
 import com.kaori.lingtouch.agent.Notifications
 import com.kaori.lingtouch.agent.ObservationBuilder
+import com.kaori.lingtouch.chat.ChatStore
+import com.kaori.lingtouch.chat.ChatEngine
+
 import com.kaori.lingtouch.api.ModelCatalog
 import com.kaori.lingtouch.api.OpenCodeClient
 import com.kaori.lingtouch.apps.AppRepository
@@ -57,6 +60,8 @@ class LingTouchApp : Application() {
         private set
     lateinit var agent: AgentEngine
         private set
+    lateinit var chatEngine: ChatEngine
+        private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -69,6 +74,7 @@ class LingTouchApp : Application() {
         memory = MemoryRepository(db)
         temp = TempResourceManager(this)
         api = OpenCodeClient(settings)
+        chatEngine = ChatEngine(this, settings, api, ChatStore(db))
         catalog = ModelCatalog(settings, api)
         apps = AppRepository(this, db, memory)
         ocr = MlKitOcrEngine()
@@ -85,9 +91,10 @@ class LingTouchApp : Application() {
         shizuku.start()
         apps.startObserving()
         scope.launch {
-            runCatching { apps.scan() }.onFailure { Logx.w("App", "启动扫描应用失败: ${it.message}") }
-            runCatching { temp.pruneOrphans(emptySet()) }
+            runCatching { ChatStore(db).markInterruptedWorkRuns() }
             runCatching { markInterruptedTasks() }
+            runCatching { temp.pruneOrphans(emptySet()) }
+            runCatching { apps.scan() }.onFailure { Logx.w("App", "启动扫描应用失败: ${it.message}") }
         }
     }
 

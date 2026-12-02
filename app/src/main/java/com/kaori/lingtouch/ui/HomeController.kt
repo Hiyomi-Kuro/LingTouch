@@ -32,15 +32,21 @@ import com.kaori.lingtouch.chat.ChatRef
 import com.kaori.lingtouch.chat.ChatSession
 import com.kaori.lingtouch.chat.ChatStore
 import com.kaori.lingtouch.chat.WorkFileTools
+import com.kaori.lingtouch.chat.WorkRun
+import com.kaori.lingtouch.chat.WorkRunStatus
+import com.kaori.lingtouch.chat.WorkspaceFormats
 import com.kaori.lingtouch.databinding.DialogSessionsBinding
 import com.kaori.lingtouch.databinding.ViewHomeBinding
 import com.kaori.lingtouch.memory.MemoryEntity
 import com.kaori.lingtouch.ui.adapter.ChatAdapter
 import com.kaori.lingtouch.ui.adapter.ChatItem
+import kotlinx.coroutines.CancellationException
 import com.kaori.lingtouch.ui.adapter.SessionAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -56,7 +62,7 @@ class HomeController(
 ) {
     private val app get() = LingTouchApp.get(activity)
     private val store = ChatStore(app.db)
-    private val engine = ChatEngine(activity, app.settings, app.api, store)
+    private val engine get() = app.chatEngine
     private val chatAdapter = ChatAdapter()
 
     private var mode = ChatMode.from(app.settings.state.value.lastMode)
@@ -82,6 +88,7 @@ class HomeController(
     private var pendingExport = ""
     private var workTools: WorkFileTools? = null
     private var workToolsUri = ""
+    private var workRun: WorkRun? = null
 
     private val pickDirectory = activity.registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -99,6 +106,7 @@ class HomeController(
 
         binding.sendButton.setOnClickListener { send() }
         binding.stopButton.setOnClickListener { stop() }
+        binding.workRunButton.setOnClickListener { toggleWorkRun() }
         binding.modelChip.setOnClickListener { pickModel() }
         binding.cwdChip.setOnClickListener { pickDirectory() }
         binding.memoryChip.setOnClickListener { editMemory() }
@@ -132,6 +140,11 @@ class HomeController(
             }
         }
 
+        binding.input.setOnLongClickListener {
+            editDraft()
+            true
+        }
+
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { app.agent.state.collect { onAgentState(it) } }
@@ -153,6 +166,7 @@ class HomeController(
         renderPermissionHint()
         renderRunning()
         if (mode == ChatMode.CONTROL) onAgentState(app.agent.state.value)
+        if (mode == ChatMode.WORK) refreshWorkRun()
     }
 
     fun refresh() = onShown()
@@ -189,12 +203,15 @@ class HomeController(
             return
         }
         mode = target
+        binding.liveCard.visibility = View.GONE
+        binding.workRunButton.visibility = View.GONE
         app.settings.update { it.copy(lastMode = target.name) }
         refs.clear()
         modelOverride = ""
         session = null
         items.clear()
         workTools = null
+        workRun = null
         renderMode()
         renderChips()
         renderRefs()
@@ -207,8 +224,19 @@ class HomeController(
         val target = mode
         activity.lifecycleScope.launch {
             val latest = withContext(Dispatchers.IO) { store.latest(target) }
+            val persistedRun = if (target == ChatMode.WORK && latest != null) {
+                withContext(Dispatchers.IO) { store.resumableWorkRun(latest.id) }
+            } else null
             if (mode != target) return@launch
             session = latest
+            val activeRun = engine.currentWorkRun?.takeIf { it.sessionId == latest?.id }
+            workRun = when {
+                target != ChatMode.WORK -> null
+                activeRun != null -> activeRun
+                persistedRun?.status == WorkRunStatus.RUNNING -> persistedRun.copy(status = WorkRunStatus.INTERRUPTED)
+                else -> persistedRun
+            }
+            updateWorkLiveCard(workRun)
             modelOverride = latest?.model.orEmpty()
             if (latest != null) {
                 val messages = withContext(Dispatchers.IO) { store.messages(latest.id) }
@@ -230,6 +258,8 @@ class HomeController(
             return
         }
         session = null
+        workRun = null
+        updateWorkLiveCard(null)
         modelOverride = ""
         refs.clear()
         items.clear()
@@ -266,7 +296,12 @@ class HomeController(
         modelOverride = target.model
         activity.lifecycleScope.launch {
             val messages = withContext(Dispatchers.IO) { store.messages(target.id) }
+            val savedRun = if (target.mode == ChatMode.WORK) withContext(Dispatchers.IO) { store.resumableWorkRun(target.id) } else null
             if (session?.id != target.id) return@launch
+            workRun = engine.currentWorkRun?.takeIf { it.sessionId == target.id } ?: savedRun?.let {
+                if (it.status == WorkRunStatus.RUNNING) it.copy(status = WorkRunStatus.INTERRUPTED) else it
+            }
+            updateWorkLiveCard(workRun)
             items.clear()
             items.addAll(messages.map { ChatItem.of(it) })
             renderMessages()
@@ -276,6 +311,44 @@ class HomeController(
     }
 
     // ------------------------------------------------------------------ sending
+
+    private fun editDraft() {
+        val editor = EditText(activity).apply {
+            setText(binding.input.text?.toString().orEmpty())
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 8
+            maxLines = 14
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            isVerticalScrollBarEnabled = true
+            setHorizontallyScrolling(false)
+            setSelection(text?.length ?: 0)
+        }
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.chat_input_edit_title)
+            .setMessage(R.string.chat_input_edit_hint)
+            .setView(paddedContainer(editor))
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val editedText = editor.text?.toString().orEmpty()
+                suppressRefTrigger = true
+                try {
+                    binding.input.setText(editedText)
+                    binding.input.setSelection(editedText.length)
+                } finally {
+                    suppressRefTrigger = false
+                }
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
+            editor.requestFocus()
+            editor.setSelection(editor.text?.length ?: 0)
+        }
+        dialog.show()
+    }
 
     private fun send() {
         if (running) return
@@ -316,6 +389,7 @@ class HomeController(
             try {
                 sendInternal(text, refsSnapshot)
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 running = false
                 renderRunning()
                 Toast.makeText(activity, t.message ?: activity.getString(R.string.task_failed), Toast.LENGTH_LONG).show()
@@ -343,7 +417,8 @@ class HomeController(
         current: ChatSession,
         userMessageId: Long,
         refsContext: String,
-        work: Boolean
+        work: Boolean,
+        resumeRunId: Long = 0
     ) {
         val listener = object : ChatEngine.Listener {
             override fun onStart() {
@@ -412,6 +487,34 @@ class HomeController(
                 Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
                 renderRunning()
             }
+            override suspend fun confirmFileChange(action: String, preview: String): Boolean =
+                suspendCancellableCoroutine { continuation ->
+                    val dialog = MaterialAlertDialogBuilder(activity)
+                        .setTitle(R.string.work_confirm_change)
+                        .setMessage(preview.take(8_000))
+                        .setPositiveButton(R.string.work_confirm_apply) { _, _ ->
+                            if (continuation.isActive) continuation.resume(true)
+                        }
+                        .setNegativeButton(R.string.action_cancel) { _, _ ->
+                            if (continuation.isActive) continuation.resume(false)
+                        }
+                        .create()
+                    dialog.setOnCancelListener {
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                    continuation.invokeOnCancellation {
+                        activity.runOnUiThread { dialog.dismiss() }
+                    }
+                    activity.runOnUiThread {
+                        if (continuation.isActive) dialog.show()
+                    }
+                }
+
+            override fun onWorkRun(run: WorkRun) = postUi {
+                workRun = run
+                updateWorkLiveCard(run)
+                renderRunning()
+            }
         }
 
         if (work) {
@@ -422,7 +525,8 @@ class HomeController(
                 userMessageId = userMessageId,
                 refsContext = refsContext,
                 tools = tools,
-                listener = listener
+                listener = listener,
+                resumeRunId = resumeRunId
             )
         } else {
             engine.sendChat(
@@ -589,11 +693,92 @@ class HomeController(
         binding.liveProgress.visibility = View.VISIBLE
     }
 
+    private fun refreshWorkRun() {
+        val current = session ?: return
+        activity.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { store.resumableWorkRun(current.id) }
+            if (mode != ChatMode.WORK || session?.id != current.id) return@launch
+            val active = engine.currentWorkRun?.takeIf { it.sessionId == current.id }
+            workRun = active ?: saved?.let {
+                if (it.status == WorkRunStatus.RUNNING) it.copy(status = WorkRunStatus.INTERRUPTED) else it
+            }
+            updateWorkLiveCard(workRun)
+        }
+    }
+
+    private fun toggleWorkRun() {
+        val run = workRun ?: return
+        val active = sendJob?.isActive == true && engine.currentWorkRun != null
+        when {
+            run.status == WorkRunStatus.WAITING_USER -> return
+            active && run.status == WorkRunStatus.RUNNING -> activity.lifecycleScope.launch { engine.pauseWork() }
+            active && run.status == WorkRunStatus.PAUSED -> activity.lifecycleScope.launch { engine.resumeWork() }
+            active -> return
+            else -> resumeWorkRun(run)
+        }
+    }
+
+    private fun resumeWorkRun(run: WorkRun) {
+        val current = session ?: return
+        if (current.id != run.sessionId || mode != ChatMode.WORK) return
+        if (running) return
+        running = true
+        renderRunning()
+        sendJob = activity.lifecycleScope.launch {
+            try {
+                runEngine(current, run.userMessageId, run.refsContext, work = true, resumeRunId = run.id)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                running = false
+                renderRunning()
+                Toast.makeText(activity, t.message ?: activity.getString(R.string.task_failed), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun updateWorkLiveCard(run: WorkRun?) {
+        if (mode != ChatMode.WORK || run == null || run.status in setOf(
+                WorkRunStatus.SUCCEEDED, WorkRunStatus.STOPPED
+            )) {
+            if (mode == ChatMode.WORK) {
+                binding.liveCard.visibility = View.GONE
+                binding.workRunButton.visibility = View.GONE
+            }
+            return
+        }
+        binding.liveCard.visibility = View.VISIBLE
+        val statusText = when (run.status) {
+            WorkRunStatus.RUNNING -> activity.getString(R.string.chat_task_running)
+            WorkRunStatus.PAUSED -> activity.getString(R.string.work_run_paused)
+            WorkRunStatus.WAITING_USER -> activity.getString(R.string.work_run_waiting)
+            WorkRunStatus.INTERRUPTED -> activity.getString(R.string.work_run_interrupted)
+            WorkRunStatus.FAILED -> activity.getString(R.string.chat_task_failed)
+            WorkRunStatus.SUCCEEDED -> activity.getString(R.string.chat_task_done)
+            WorkRunStatus.STOPPED -> activity.getString(R.string.work_run_stopped)
+        }
+        binding.liveStatus.text = "$statusText · ${run.toolCalls}/${run.maxToolCalls}"
+        binding.livePlan.text = buildList {
+            if (run.goal.isNotBlank()) add(run.goal)
+            if (run.currentAction.isNotBlank()) add("当前：${run.currentAction}")
+            if (run.plan.isNotBlank()) add(run.plan)
+        }.joinToString("\n").take(1_400)
+        binding.liveProgress.visibility = if (run.status == WorkRunStatus.RUNNING) View.VISIBLE else View.GONE
+        binding.workRunButton.visibility = View.VISIBLE
+        binding.workRunButton.isEnabled = run.status != WorkRunStatus.WAITING_USER
+        binding.workRunButton.setText(
+            if (run.status == WorkRunStatus.RUNNING) R.string.work_run_pause else R.string.work_run_resume
+        )
+    }
+
     // ------------------------------------------------------------------ stop
 
     private fun stop() {
         if (mode == ChatMode.CONTROL && app.agent.state.value.isActive) {
             app.agent.stop()
+            return
+        }
+        if (mode == ChatMode.WORK && sendJob?.isActive == true) {
+            activity.lifecycleScope.launch { engine.stopWork() }
             return
         }
         sendJob?.cancel()
@@ -684,8 +869,14 @@ class HomeController(
         binding.modelChip.isEnabled = !running
         binding.cwdChip.isEnabled = !running
         binding.refButton.isEnabled = !running
+        if (mode == ChatMode.WORK) updateWorkLiveCard(workRun)
+        else if (mode == ChatMode.CHAT) {
+            binding.liveCard.visibility = View.GONE
+            binding.workRunButton.visibility = View.GONE
+        }
         if (!running && mode == ChatMode.CONTROL && !app.agent.state.value.isActive) {
             binding.liveCard.visibility = View.GONE
+            binding.workRunButton.visibility = View.GONE
         }
     }
 
@@ -882,6 +1073,7 @@ class HomeController(
             }
         }
         workTools = null
+        workRun = null
         renderChips()
         renderPermissionHint()
         Toast.makeText(activity, name, Toast.LENGTH_SHORT).show()
@@ -1194,7 +1386,7 @@ class HomeController(
         require(uri.isNotBlank()) { "未选择工作目录" }
         val cached = workTools
         if (cached != null && workToolsUri == uri) return cached
-        val created = WorkFileTools(activity, Uri.parse(uri))
+        val created = WorkFileTools(activity, Uri.parse(uri), WorkspaceFormats(activity, app.ocr))
         workTools = created
         workToolsUri = uri
         return created

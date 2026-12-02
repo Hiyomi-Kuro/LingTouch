@@ -111,6 +111,7 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
         db.execSQL("CREATE INDEX idx_exp_pkg ON experiences(package_name)")
         db.execSQL("CREATE INDEX idx_tasks_started ON tasks(started_at)")
         createChatTables(db)
+        WorkspaceSchema.create(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -126,6 +127,10 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
         if (version < 3) {
             createChatTables(db)
             version = 3
+        }
+        if (version < 4) {
+            WorkspaceSchema.create(db)
+            version = 4
         }
     }
 
@@ -547,6 +552,6 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
 
     companion object {
         const val NAME = "lingtouch.db"
-        const val VERSION = 3
+        const val VERSION = 4
     }
 }

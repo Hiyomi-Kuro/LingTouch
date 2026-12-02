@@ -8,7 +8,7 @@
 - 目标 / 编译 SDK：34 / 36
 - 形态：Kotlin + XML 视图 + Material 3 + 单 `app` 模块分包架构
 - 版本：1.0（versionCode 1，对外版本保持不变）
-- 产物：`app/build/outputs/apk/debug/app-debug.apk`（根目录另有副本 `app-debug.apk`）
+- 产物：`app/build/outputs/apk/debug/app-debug.apk`
 - 应用图标：由项目根目录 `icon.png` 生成各密度 PNG、圆形图标与自适应图标（`ic_launcher_full`）
 
 ## 0. 对话式首页（本次更新）
@@ -83,7 +83,7 @@ bash gradlew --no-daemon \
 
 ## 3. 安装
 
-1. 用文件管理器打开 `app-debug.apk`（或项目根目录 `app-debug.apk`）安装。
+1. 用文件管理器打开 `app/build/outputs/apk/debug/app-debug.apk` 安装。
 2. 首次安装需允许“安装未知应用”。
 3. 打开灵触，按权限向导逐项授权。
 
