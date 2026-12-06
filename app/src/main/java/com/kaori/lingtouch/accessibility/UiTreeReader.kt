@@ -27,9 +27,28 @@ object UiTreeReader {
                 if (root != null && roots.none { it == root }) roots.add(root)
             }
         }
-        if (roots.isEmpty()) return null
-        val rootPackage = active?.packageName?.toString().orEmpty()
+        return read(
+            roots = roots,
+            packageName = active?.packageName?.toString().orEmpty(),
+            activityName = activityName,
+            windowTitle = windowTitle,
+            width = width,
+            height = height,
+            rotation = rotation
+        )
+    }
 
+    /** Reads an explicit root list, e.g. the visible app behind the assistant overlay. */
+    fun read(
+        roots: List<AccessibilityNodeInfo>,
+        packageName: String,
+        activityName: String,
+        windowTitle: String,
+        width: Int,
+        height: Int,
+        rotation: Int
+    ): UiTree? {
+        if (roots.isEmpty()) return null
         val nodes = ArrayList<UiNode>(128)
         var counter = 0
         var windowCount = 0
@@ -38,7 +57,7 @@ object UiTreeReader {
             counter = traverse(root, 0, nodes, counter, 0)
         }
         return UiTree(
-            packageName = rootPackage,
+            packageName = packageName,
             activityName = activityName,
             windowTitle = windowTitle,
             width = width,

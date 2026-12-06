@@ -332,4 +332,30 @@
     <string name="work_confirm_change">Confirm file change</string>
     <string name="work_confirm_apply">Apply changes</string>
     <string name="work_run_waiting">Waiting for file change confirmation</string>
+
+    <!-- assistant surface -->
+    <string name="assist_status_loading">LingTouch · reading the current screen…</string>
+    <string name="assist_status_running">LingTouch · running…</string>
+    <string name="assist_running_step">Step %1$d · %2$s</string>
+    <string name="assist_status_a11y_missing">Control needs the accessibility service · tap to grant</string>
+    <string name="assist_status_control_unknown">Control · no current screen read yet · tap to retry</string>
+    <string name="assist_status_control_detected">Screen readable: %1$s</string>
+    <string name="assist_status_control_ready">Screen readable: %1$s · %2$d controls</string>
+    <string name="assist_status_work">Work · %1$s</string>
+    <string name="assist_status_work_none">Work · no folder selected · tap to choose</string>
+    <string name="assist_status_chat">Chat · %1$s</string>
+    <string name="assist_input_hint_control">Describe what to do on this screen; long-press to edit long text</string>
+    <string name="assist_input_hint_chat">Type a message; long-press to edit long text</string>
+    <string name="assist_input_hint_work">Ask LingTouch to read or edit files in the workspace</string>
+    <string name="assist_mode_title">Switch mode</string>
+    <string name="assist_expand">Show LingTouch buttons</string>
+    <string name="assist_collapse">Hide LingTouch buttons</string>
+    <string name="assist_open_main">LingTouch</string>
+    <string name="assist_control_starting">Starting control: %1$s</string>
+    <string name="assist_error_prefix">Request failed: %1$s</string>
+    <string name="settings_assistant">Digital assistant (default app)</string>
+    <string name="settings_assistant_preview">Preview</string>
+    <string name="settings_assistant_on">LingTouch is set</string>
+    <string name="settings_assistant_off">LingTouch is not set</string>
+    <string name="settings_assistant_desc">Set LingTouch as the default digital assistant in system settings to open the bottom input panel over any app. Control mode closes the panel before reading the current screen.</string>
 </resources>

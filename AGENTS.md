@@ -68,6 +68,7 @@
 包结构（`com.kaori.lingtouch`）：
 
 - `ui/`：界面（Activity、Adapter、ViewModel）
+- `assist/`：默认数字助理入口（VoiceInteractionService / ACTION_ASSIST）与底部输入面板
 - `agent/`：AI Agent 闭环（Observe → Plan → Act → Verify → Reflect）
 - `api/`：OpenCode Go / OpenAI 兼容 API 客户端与模型目录
 - `tools/`：动作定义、校验、执行与结果

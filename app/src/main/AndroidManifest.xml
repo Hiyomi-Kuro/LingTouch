@@ -70,6 +70,57 @@
             android:noHistory="true"
             android:theme="@style/Theme.Transparent" />
 
+        <!-- 数字助理面板：半透明窗口只显示底部输入框，前台应用保持可见，不切换到灵触任务栈。 -->
+        <activity
+            android:name=".assist.AssistActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".assist"
+            android:theme="@style/Theme.LingTouch.Assist"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- 让灵触出现在系统“默认数字助理应用”列表中。 -->
+        <service
+            android:name=".assist.LingTouchVoiceInteractionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assist_voice_interaction" />
+        </service>
+
+        <service
+            android:name=".assist.LingTouchVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionSessionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".assist.LingTouchRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
         <!-- Shizuku / Sui binder provider -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

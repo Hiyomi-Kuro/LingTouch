@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_SHOW_CONFIRMATION = "show_confirmation"
         const val EXTRA_RESULT_TASK_ID = "result_task_id"
+        const val EXTRA_TAB_ID = "tab_id"
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -183,6 +184,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        val tabId = intent?.getIntExtra(EXTRA_TAB_ID, 0) ?: 0
+        if (tabId > 0) {
+            showTab(tabId)
+            intent?.removeExtra(EXTRA_TAB_ID)
+        }
         val resultTaskId = intent?.getLongExtra(EXTRA_RESULT_TASK_ID, -1L) ?: -1L
         if (resultTaskId > 0) {
             pendingResultTaskId = resultTaskId

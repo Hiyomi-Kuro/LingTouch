@@ -15,6 +15,8 @@ import com.kaori.lingtouch.BuildConfig
 import com.kaori.lingtouch.LingTouchApp
 import com.kaori.lingtouch.R
 import com.kaori.lingtouch.accessibility.AccessibilityBridge
+import com.kaori.lingtouch.assist.AssistLauncher
+import com.kaori.lingtouch.assist.DefaultAssistant
 import com.kaori.lingtouch.api.ApiOutcome
 import com.kaori.lingtouch.api.ApiProtocol
 import com.kaori.lingtouch.api.ModelInfo
@@ -60,6 +62,8 @@ class SettingsController(
         binding.overlayButton.setOnClickListener { toggleOverlay() }
         binding.notificationButton.setOnClickListener { activity.requestNotificationPermission() }
         binding.batteryButton.setOnClickListener { requestBatteryExemption() }
+        binding.assistantButton.setOnClickListener { DefaultAssistant.openSettings(activity) }
+        binding.assistantPreviewButton.setOnClickListener { AssistLauncher.launch(activity) }
         binding.screenshotButton.setOnClickListener { activity.requestScreenCapture() }
         binding.shizukuRequestButton.setOnClickListener {
             val message = app.shizuku.requestPermission()
@@ -319,6 +323,21 @@ class SettingsController(
             activity.getString(R.string.action_allow)
         }
         binding.batteryButton.isEnabled = !unrestricted
+
+        val assistantDefault = DefaultAssistant.isLingTouchDefault(activity)
+        binding.assistantStatusText.text = activity.getString(R.string.settings_assistant) + "：" +
+            activity.getString(
+                if (assistantDefault) {
+                    R.string.settings_assistant_on
+                } else {
+                    R.string.settings_assistant_off
+                }
+            )
+        binding.assistantButton.text = if (assistantDefault) {
+            activity.getString(R.string.action_open)
+        } else {
+            activity.getString(R.string.action_grant)
+        }
     }
 
     private fun requestBatteryExemption() {

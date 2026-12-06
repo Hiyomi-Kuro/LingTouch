@@ -331,4 +331,30 @@
     <string name="work_confirm_change">确认文件修改</string>
     <string name="work_confirm_apply">应用修改</string>
     <string name="work_run_waiting">等待确认文件操作</string>
+
+    <!-- assistant surface -->
+    <string name="assist_status_loading">灵触 · 正在读取当前界面…</string>
+    <string name="assist_status_running">灵触 · 执行中…</string>
+    <string name="assist_running_step">第 %1$d 步 · %2$s</string>
+    <string name="assist_status_a11y_missing">操控需要无障碍服务 · 点此授权</string>
+    <string name="assist_status_control_unknown">操控 · 暂未读取到当前界面 · 点此重试</string>
+    <string name="assist_status_control_detected">可读取：%1$s</string>
+    <string name="assist_status_control_ready">可读取：%1$s · %2$d 个控件</string>
+    <string name="assist_status_work">工作 · %1$s</string>
+    <string name="assist_status_work_none">工作 · 尚未选择工作目录 · 点此选择</string>
+    <string name="assist_status_chat">对话 · %1$s</string>
+    <string name="assist_input_hint_control">描述要在当前界面完成的操作，长按可编辑长文本</string>
+    <string name="assist_input_hint_chat">输入消息，长按可编辑长文本</string>
+    <string name="assist_input_hint_work">让灵触读取或修改工作目录中的文件</string>
+    <string name="assist_mode_title">切换模式</string>
+    <string name="assist_expand">展开灵触主界面按钮</string>
+    <string name="assist_collapse">收起灵触主界面按钮</string>
+    <string name="assist_open_main">灵触</string>
+    <string name="assist_control_starting">开始操控：%1$s</string>
+    <string name="assist_error_prefix">请求失败：%1$s</string>
+    <string name="settings_assistant">数字助理（默认应用）</string>
+    <string name="settings_assistant_preview">预览面板</string>
+    <string name="settings_assistant_on">已设为灵触</string>
+    <string name="settings_assistant_off">未设为灵触</string>
+    <string name="settings_assistant_desc">在系统设置中把灵触设为默认数字助理后，可在任意应用上唤出底部输入框；操控模式会先收起面板再读取当前界面。</string>
 </resources>

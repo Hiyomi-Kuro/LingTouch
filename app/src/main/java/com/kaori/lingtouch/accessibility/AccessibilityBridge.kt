@@ -34,6 +34,12 @@ object AccessibilityBridge {
 
     fun foregroundPackage(): String = service()?.foregroundPackage().orEmpty()
 
+    /** Visible app behind the assistant overlay (LingTouch's own window is excluded). */
+    fun backgroundPackage(): String = service()?.backgroundPackage().orEmpty()
+
+    fun backgroundSnapshot(packageName: String): UiTree? =
+        service()?.backgroundSnapshot(packageName)
+
     fun isEnabledInSettings(context: Context): Boolean {
         val expected = ComponentName(context, LingTouchAccessibilityService::class.java)
         val enabled = Settings.Secure.getString(

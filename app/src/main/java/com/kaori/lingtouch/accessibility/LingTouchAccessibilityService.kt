@@ -96,6 +96,63 @@ class LingTouchAccessibilityService : AccessibilityService() {
         rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
             ?: ForegroundState.packageName
 
+    /**
+     * Package of the visible application window that is not LingTouch's own assistant overlay.
+     * The assistant panel is a translucent activity, so the app behind it is still reported in
+     * getWindows() and can be inspected while the panel is open.
+     */
+    fun backgroundPackage(): String {
+        val ignored = IGNORED_PACKAGES + packageName
+        var bestPackage = ""
+        var bestArea = 0
+        runCatching {
+            windows?.forEach { window ->
+                val root = window.root ?: return@forEach
+                val pkg = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
+                val bounds = Rect()
+                runCatching { window.getBoundsInScreen(bounds) }
+                runCatching { root.recycle() }
+                if (pkg.isBlank() || pkg in ignored) return@forEach
+                val area = bounds.width() * bounds.height()
+                if (area > bestArea) {
+                    bestArea = area
+                    bestPackage = pkg
+                }
+            }
+        }
+        if (bestPackage.isNotBlank()) return bestPackage
+        val last = ForegroundState.packageName
+        return if (last.isNotBlank() && last != packageName) last else ""
+    }
+
+    /** Snapshot of the visible windows owned by [target]; LingTouch's own panel is excluded. */
+    fun backgroundSnapshot(target: String): UiTree? {
+        if (target.isBlank() || target == packageName) return null
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching {
+            windows?.forEach { window ->
+                val root = window.root ?: return@forEach
+                val pkg = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
+                if (pkg == target) roots.add(root) else runCatching { root.recycle() }
+            }
+        }
+        if (roots.isEmpty()) return null
+        return try {
+            val (width, height) = screenSize()
+            UiTreeReader.read(
+                roots = roots,
+                packageName = target,
+                activityName = ForegroundState.activityName,
+                windowTitle = ForegroundState.windowTitle,
+                width = width,
+                height = height,
+                rotation = rotation()
+            )
+        } finally {
+            roots.forEach { runCatching { it.recycle() } }
+        }
+    }
+
     // --------------------------------------------------------------- lookup
 
     fun findNode(matcher: NodeMatcher): AccessibilityNodeInfo? {
@@ -440,5 +497,6 @@ class LingTouchAccessibilityService : AccessibilityService() {
     private companion object {
         const val MAX_DEPTH = 32
         const val SETTLE_MS = 350L
+        val IGNORED_PACKAGES = setOf("com.android.systemui", "android")
     }
 }

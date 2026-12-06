@@ -224,4 +224,25 @@
         <item name="colorOnPrimary">@color/lt_on_ink</item>
         <item name="android:fontFamily">monospace</item>
     </style>
+    <!-- Assistant overlay: transparent window over the current app; only the bottom panel draws. -->
+    <style name="Theme.LingTouch.Assist" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/lt_light_system_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/lt_light_system_bars</item>
+        <item name="android:windowAnimationStyle">@style/Animation.LingTouch.Assist</item>
+    </style>
+
+    <style name="Animation.LingTouch.Assist" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@android:anim/fade_in</item>
+        <item name="android:windowExitAnimation">@android:anim/fade_out</item>
+    </style>
 </resources>

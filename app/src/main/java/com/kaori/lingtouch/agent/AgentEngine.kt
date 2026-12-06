@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -76,7 +77,7 @@ class AgentEngine(
         }
     }
 
-    fun start(goal: String, model: String = ""): Boolean = synchronized(startLock) {
+    fun start(goal: String, model: String = "", startDelayMs: Long = 0L): Boolean = synchronized(startLock) {
         if (job?.isActive == true || _state.value.isActive) return@synchronized false
         val trimmed = goal.trim()
         if (trimmed.isEmpty()) return@synchronized false
@@ -115,6 +116,7 @@ class AgentEngine(
         AgentService.start(context)
         val newJob = scope.launch {
             try {
+                if (startDelayMs > 0L) delay(startDelayMs)
                 runner.run(taskId, trimmed)
             } catch (t: Throwable) {
                 Logx.e("Agent", "任务协程异常", t)
