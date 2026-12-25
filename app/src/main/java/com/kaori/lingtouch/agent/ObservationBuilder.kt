@@ -49,7 +49,8 @@ class ObservationBuilder(
         screen: ScreenState,
         lastResult: JSONObject?,
         tree: UiTree?,
-        selectedModel: String = ""
+        selectedModel: String = "",
+        policy: ScreenDataPolicy = ScreenDataPolicy()
     ): Observation {
         val config = settings.state.value
         val modelId = selectedModel.ifBlank { config.model }
@@ -59,8 +60,8 @@ class ObservationBuilder(
             config.visionModel.isNotBlank() -> config.visionModel
             else -> ""
         }
-        val attachScreenshot = config.sendScreenshots && chosenVisionModel.isNotBlank()
-        val runOcr = config.ocrEnabled
+        val attachScreenshot = policy.includeScreenshot && chosenVisionModel.isNotBlank()
+        val runOcr = policy.includeOcr
         var images: List<ByteArray> = emptyList()
         var ocrLines = JSONArray()
         var ocrText = ""
@@ -132,8 +133,8 @@ class ObservationBuilder(
             )
             .put("screen", screen.toJson())
             .put("context", contextSnapshot.text)
-            .put("ui", tree?.prompt(120) ?: "(无障碍服务未连接，无法读取界面)")
-            .put("ui_text", tree?.screenText()?.take(1600).orEmpty())
+            .put("ui", if (policy.includeUiText) tree?.prompt(120) ?: "(无障碍服务未连接，无法读取界面)" else "(界面文字未发送)")
+            .put("ui_text", if (policy.includeUiText) tree?.screenText()?.take(1600).orEmpty() else "")
             .put("last_result", lastResult ?: JSONObject())
             .put(
                 "screenshot",

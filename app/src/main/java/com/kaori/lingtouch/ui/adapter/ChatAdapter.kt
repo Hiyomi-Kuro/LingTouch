@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.kaori.lingtouch.R
 import com.kaori.lingtouch.chat.ChatExporter
+import com.kaori.lingtouch.chat.AttachmentCodec
 import com.kaori.lingtouch.chat.ChatMessage
 import com.kaori.lingtouch.chat.ChatSession
 import com.kaori.lingtouch.databinding.ItemChatMessageBinding
@@ -127,6 +128,10 @@ class ChatAdapter : ListAdapter<ChatItem, ChatAdapter.VH>(Diff) {
         val steps = ChatExporter.stepsOf(item.meta)
         b.chatSteps.visibility = if (steps.isNotEmpty()) View.VISIBLE else View.GONE
         b.chatSteps.text = steps.joinToString("\n")
+
+        val attachments = AttachmentCodec.labelsFromMeta(item.meta)
+        b.chatAttachments.visibility = if (attachments.isEmpty() || isTool) View.GONE else View.VISIBLE
+        b.chatAttachments.text = attachments.joinToString("  ")
 
         if (isTool) {
             b.chatSteps.visibility = View.GONE

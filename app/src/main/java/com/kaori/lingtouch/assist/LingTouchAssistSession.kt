@@ -17,7 +17,7 @@ class LingTouchAssistSession(context: Context) : VoiceInteractionSession(context
         super.onShow(args, showFlags)
         runCatching { setUiEnabled(false) }
         val started = runCatching {
-            startAssistantActivity(Intent(context, AssistActivity::class.java))
+            startAssistantActivity(AssistLauncher.intent(context))
             true
         }.getOrElse {
             Logx.w("Assist", "startAssistantActivity 失败：${it.message}")

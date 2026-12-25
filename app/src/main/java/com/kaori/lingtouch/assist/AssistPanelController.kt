@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.text.method.ScrollingMovementMethod
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -14,7 +15,12 @@ import com.kaori.lingtouch.LingTouchApp
 import com.kaori.lingtouch.R
 import com.kaori.lingtouch.accessibility.AccessibilityBridge
 import com.kaori.lingtouch.agent.AgentUiState
+import com.kaori.lingtouch.agent.ScreenDataPolicy
+import com.kaori.lingtouch.agent.TaskRunOptions
+import com.kaori.lingtouch.chat.AttachmentCodec
+import com.kaori.lingtouch.chat.ChatAttachment
 import com.kaori.lingtouch.chat.ChatExporter
+import com.kaori.lingtouch.chat.AttachmentLoader
 import com.kaori.lingtouch.chat.ChatMode
 import com.kaori.lingtouch.chat.ChatSession
 import com.kaori.lingtouch.chat.ChatStore
@@ -24,7 +30,9 @@ import com.kaori.lingtouch.chat.WorkRunStatus
 import com.kaori.lingtouch.chat.WorkspaceFormats
 import com.kaori.lingtouch.databinding.ActivityAssistBinding
 import com.kaori.lingtouch.ui.MainActivity
+import com.kaori.lingtouch.ui.AttachmentDraftBox
 import com.kaori.lingtouch.ui.TaskActivity
+import com.kaori.lingtouch.ui.TaskSetupDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +62,7 @@ class AssistPanelController(
     private var sendJob: Job? = null
     private var expanded = false
     private var pendingWorkText: String? = null
+    private var pendingWorkAttachments: List<ChatAttachment> = emptyList()
     private var exportText = ""
     private var liveStatus = ""
     private var screenPackage = ""
@@ -69,11 +78,39 @@ class AssistPanelController(
         ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri -> if (uri != null) writeExport(uri) }
 
+    private val pickImages = activity.registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AttachmentLoader.MAX_ATTACHMENTS)
+    ) { uris -> attachmentBox.onPicked(uris) }
+
+    private val pickFiles = activity.registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> attachmentBox.onPicked(uris) }
+
+    private val attachmentBox: AttachmentDraftBox by lazy {
+        AttachmentDraftBox(
+            activity = activity,
+            scope = activity.lifecycleScope,
+            chips = b.assistAttachChips,
+            scroll = b.assistAttachScroll,
+            launchImages = {
+                runCatching {
+                    pickImages.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+            },
+            launchFiles = { runCatching { pickFiles.launch(arrayOf("*/*")) } }
+        )
+    }
+
     init {
         b.assistResultText.movementMethod = ScrollingMovementMethod()
         b.assistModeButton.setOnClickListener { cycleMode() }
         b.assistModeButton.setOnLongClickListener { showModeMenu(); true }
         b.assistSendButton.setOnClickListener { send() }
+        b.assistAttachButton.setOnClickListener {
+            if (!running) attachmentBox.showPicker()
+        }
         b.assistStopButton.setOnClickListener { stop() }
         b.assistStatus.setOnClickListener { onStatusClick() }
         b.assistInput.setOnLongClickListener { editDraft(); true }
@@ -168,6 +205,7 @@ class AssistPanelController(
         if (target == mode) return
         mode = target
         session = null
+        attachmentBox.clear()
         modelOverride = ""
         screenPackage = ""
         screenNodeCount = 0
@@ -187,7 +225,8 @@ class AssistPanelController(
     private fun send() {
         if (running) return
         val text = b.assistInput.text?.toString()?.trim().orEmpty()
-        if (text.isEmpty()) return
+        val selectedAttachments = attachmentBox.snapshot()
+        if (text.isEmpty() && selectedAttachments.isEmpty()) return
         if (!app.settings.hasApiKey.value) {
             openSettingsTab()
             return
@@ -207,25 +246,50 @@ class AssistPanelController(
             return
         }
         when (mode) {
-            ChatMode.CONTROL -> startControl(text, model)
+            ChatMode.CONTROL -> activity.lifecycleScope.launch { startControl(text, model, selectedAttachments) }
             ChatMode.WORK -> {
                 if (currentWorkUri().isBlank()) {
                     pendingWorkText = text
+                    pendingWorkAttachments = selectedAttachments
                     toast(R.string.chat_cwd_required)
                     pickWorkDirectory()
                     return
                 }
                 b.assistInput.setText("")
-                startTurn(text)
+                attachmentBox.clear()
+                startTurn(text, selectedAttachments)
             }
             ChatMode.CHAT -> {
                 b.assistInput.setText("")
-                startTurn(text)
+                attachmentBox.clear()
+                startTurn(text, selectedAttachments)
             }
         }
     }
 
-    private fun startControl(goal: String, model: String) {
+    private suspend fun startControl(
+        text: String,
+        model: String,
+        selectedAttachments: List<ChatAttachment>
+    ) {
+        val runConfig = app.settings.state.value
+        val options = TaskSetupDialog.show(
+            activity,
+            TaskRunOptions(screenData = ScreenDataPolicy(true, runConfig.ocrEnabled, runConfig.sendScreenshots))
+        ) ?: return
+        val images = selectedAttachments.mapNotNull { it.imageJpeg }
+        val vision = images.isNotEmpty() && app.catalog.supportsVision(model)
+        val context = AttachmentCodec.contextBlock(selectedAttachments) +
+            if (images.isNotEmpty() && !vision) {
+                "\n\n[提示] 当前模型未启用图像输入，图片未随请求发送，仅提供了文件名。"
+            } else {
+                ""
+            }
+        val goal = listOf(
+            text.ifBlank { activity.getString(R.string.chat_attach_only_goal) },
+            context
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+        val startImages = if (vision) images else emptyList()
         running = true
         liveStatus = activity.getString(R.string.assist_status_running)
         renderRunning()
@@ -234,7 +298,7 @@ class AssistPanelController(
         // Start while this overlay is still visible so the foreground-service start is allowed.
         // The engine waits for the panel to leave the screen before its first observation.
         val started = runCatching {
-            app.agent.start(goal, model, CONTROL_HANDOFF_DELAY_MS)
+            app.agent.start(goal, model, CONTROL_HANDOFF_DELAY_MS, startImages, options)
         }.getOrDefault(false)
         if (!started) {
             running = false
@@ -249,8 +313,21 @@ class AssistPanelController(
         activity.dismissPanel()
     }
 
-    private fun startTurn(text: String) {
+    private fun startTurn(
+        text: String,
+        selectedAttachments: List<ChatAttachment> = emptyList()
+    ) {
         val target = mode
+        val model = modelOverride.ifBlank { app.settings.state.value.model }
+        val images = selectedAttachments.mapNotNull { it.imageJpeg }
+        val vision = images.isNotEmpty() && app.catalog.supportsVision(model)
+        val context = AttachmentCodec.contextBlock(selectedAttachments) +
+            if (images.isNotEmpty() && !vision) {
+                "\n\n[提示] 当前模型未启用图像输入，图片未随请求发送，仅提供了文件名。"
+            } else {
+                ""
+            }
+        val startImages = if (vision) images else emptyList()
         running = true
         liveStatus = activity.getString(R.string.chat_streaming)
         renderRunning()
@@ -258,15 +335,38 @@ class AssistPanelController(
         setResultText(activity.getString(R.string.chat_streaming))
         sendJob = activity.lifecycleScope.launch {
             try {
-                val current = ensureSession(target, text)
+                val current = ensureSession(
+                    target,
+                    text.ifBlank { selectedAttachments.firstOrNull()?.name.orEmpty() }
+                )
                 val userMessage = withContext(Dispatchers.IO) {
-                    store.addMessage(current.id, "user", text)
+                    store.addMessage(
+                        current.id,
+                        "user",
+                        text,
+                        meta = AttachmentCodec.mergeIntoMeta(null, selectedAttachments)
+                    )
                 }
                 val listener = assistantListener()
                 if (target == ChatMode.WORK) {
-                    engine.sendWork(current, modelOverride, userMessage.id, "", workTools(current), listener)
+                    engine.sendWork(
+                        current,
+                        modelOverride,
+                        userMessage.id,
+                        context,
+                        workTools(current),
+                        listener,
+                        images = startImages
+                    )
                 } else {
-                    engine.sendChat(current, modelOverride, userMessage.id, "", listener)
+                    engine.sendChat(
+                        current,
+                        modelOverride,
+                        userMessage.id,
+                        context,
+                        listener,
+                        images = startImages
+                    )
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -387,6 +487,7 @@ class AssistPanelController(
         session = null
         modelOverride = ""
         setResultText("")
+        attachmentBox.clear()
         renderChips()
         renderStatus()
         b.assistInput.requestFocus()
@@ -486,7 +587,7 @@ class AssistPanelController(
     }
 
     private fun onDirectoryPicked(uri: Uri?) {
-        if (uri == null) { pendingWorkText = null; return }
+        if (uri == null) { pendingWorkText = null; pendingWorkAttachments = emptyList(); return }
         runCatching {
             activity.contentResolver.takePersistableUriPermission(
                 uri,
@@ -519,10 +620,13 @@ class AssistPanelController(
         renderStatus()
         toastText(name)
         val pending = pendingWorkText
+        val pendingAttachments = pendingWorkAttachments
         pendingWorkText = null
+        pendingWorkAttachments = emptyList()
         if (pending != null) {
             b.assistInput.setText("")
-            startTurn(pending)
+            attachmentBox.clear()
+            startTurn(pending, pendingAttachments)
         }
     }
 
@@ -598,7 +702,12 @@ class AssistPanelController(
             state.isActive -> openTask(state.taskId)
             mode == ChatMode.CONTROL && !AccessibilityBridge.isConnected() -> activity.openPermissionGuide()
             mode == ChatMode.CONTROL -> refreshScreenRead()
-            mode == ChatMode.WORK && currentWorkUri().isBlank() -> pickWorkDirectory()
+            mode == ChatMode.WORK && currentWorkUri().isBlank() -> {
+                // Never open the system folder picker from the status row: a stray tap while the
+                // assistant panel appears would otherwise look like the assistant opened Files.
+                if (!expanded) toggleExpanded()
+                toast(R.string.chat_cwd_required)
+            }
             else -> Unit
         }
     }
@@ -732,6 +841,7 @@ class AssistPanelController(
         b.assistNewButton.isEnabled = !running
         b.assistModelButton.isEnabled = !running
         b.assistWorkButton.isEnabled = !running
+        b.assistAttachButton.isEnabled = !running
     }
 
     private fun setResultText(value: String) {

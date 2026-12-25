@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.kaori.lingtouch.util.Logx
+import com.kaori.lingtouch.agent.TaskBudget
 
 /**
  * Local structured store. Uses a plain SQLiteOpenHelper with explicit schema and
@@ -43,7 +44,14 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
                 started_at INTEGER NOT NULL,
                 finished_at INTEGER,
                 step_count INTEGER NOT NULL DEFAULT 0,
-                success INTEGER NOT NULL DEFAULT 0
+                success INTEGER NOT NULL DEFAULT 0,
+                api_requests INTEGER NOT NULL DEFAULT 0,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                estimated_tokens INTEGER NOT NULL DEFAULT 0,
+                exact_usage INTEGER NOT NULL DEFAULT 0,
+                max_api_requests INTEGER NOT NULL DEFAULT 0,
+                max_duration_ms INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -131,6 +139,16 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
         if (version < 4) {
             WorkspaceSchema.create(db)
             version = 4
+        }
+        if (version < 5) {
+            addColumnIfMissing(db, "tasks", "api_requests", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "prompt_tokens", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "completion_tokens", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "estimated_tokens", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "exact_usage", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "max_api_requests", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "tasks", "max_duration_ms", "INTEGER NOT NULL DEFAULT 0")
+            version = 5
         }
     }
 
@@ -235,6 +253,33 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
             put("started_at", System.currentTimeMillis())
         }
         return writableDatabase.insert("tasks", null, values)
+    }
+
+    fun updateTaskCaps(taskId: Long, maxApiRequests: Int, maxDurationMs: Long) {
+        writableDatabase.update(
+            "tasks",
+            ContentValues().apply {
+                put("max_api_requests", maxApiRequests)
+                put("max_duration_ms", maxDurationMs.coerceAtLeast(0L))
+            },
+            "id=?",
+            arrayOf(taskId.toString())
+        )
+    }
+
+    fun updateTaskBudget(taskId: Long, budget: TaskBudget) {
+        writableDatabase.update(
+            "tasks",
+            ContentValues().apply {
+                put("api_requests", budget.apiRequests)
+                put("prompt_tokens", budget.promptTokens)
+                put("completion_tokens", budget.completionTokens)
+                put("estimated_tokens", budget.estimatedTokens)
+                put("exact_usage", if (budget.exactUsage) 1 else 0)
+            },
+            "id=?",
+            arrayOf(taskId.toString())
+        )
     }
 
     fun setTaskPlan(taskId: Long, plan: String) {
@@ -488,7 +533,14 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
         startedAt = long("started_at"),
         finishedAt = if (isNull(getColumnIndexOrThrow("finished_at"))) null else long("finished_at"),
         stepCount = int("step_count"),
-        success = int("success") == 1
+        success = int("success") == 1,
+        apiRequests = int("api_requests"),
+        promptTokens = int("prompt_tokens"),
+        completionTokens = int("completion_tokens"),
+        estimatedTokens = int("estimated_tokens"),
+        exactUsage = int("exact_usage") == 1,
+        maxApiRequests = int("max_api_requests"),
+        maxDurationMs = long("max_duration_ms")
     )
 
     private fun Cursor.toStep() = TaskStepEntity(
@@ -552,6 +604,6 @@ class LingTouchDb(context: Context) : SQLiteOpenHelper(context.applicationContex
 
     companion object {
         const val NAME = "lingtouch.db"
-        const val VERSION = 4
+        const val VERSION = 5
     }
 }

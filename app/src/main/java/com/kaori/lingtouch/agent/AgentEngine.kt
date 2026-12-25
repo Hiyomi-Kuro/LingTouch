@@ -60,12 +60,14 @@ class AgentEngine(
     private val startLock = Any()
     private val chatStore = ChatStore(db)
     @Volatile private var activeModel = ""
+    @Volatile private var activeScreenData = ScreenDataPolicy()
     private val runner = TaskRunner(
         context, settings, db, memory, apps, api, tools, observations, temp, confirmation,
         _state, { cancelled }, { paused },
         onFinished = { handleFinished(it) },
         modeMemory = { chatStore.modeMemory(ChatMode.CONTROL) },
-        modelOverride = { activeModel }
+        modelOverride = { activeModel },
+        screenDataPolicy = { activeScreenData }
     )
 
     init {
@@ -77,7 +79,13 @@ class AgentEngine(
         }
     }
 
-    fun start(goal: String, model: String = "", startDelayMs: Long = 0L): Boolean = synchronized(startLock) {
+    fun start(
+        goal: String,
+        model: String = "",
+        startDelayMs: Long = 0L,
+        images: List<ByteArray> = emptyList(),
+        options: TaskRunOptions = TaskRunOptions()
+    ): Boolean = synchronized(startLock) {
         if (job?.isActive == true || _state.value.isActive) return@synchronized false
         val trimmed = goal.trim()
         if (trimmed.isEmpty()) return@synchronized false
@@ -103,6 +111,14 @@ class AgentEngine(
         val taskId = db.createTask(trimmed)
         settings.setLastTaskId(taskId)
         activeModel = selectedModel
+        runCatching {
+            db.updateTaskCaps(
+                taskId,
+                options.maxApiRequests.coerceAtLeast(0),
+                options.maxDurationMinutes.coerceAtLeast(0) * 60_000L
+            )
+        }
+        activeScreenData = options.screenData
         cancelled = false
         paused = false
         _state.value = AgentUiState(
@@ -111,13 +127,15 @@ class AgentEngine(
             goal = trimmed,
             plan = context.getString(R.string.task_plan_empty),
             message = "准备执行…",
-            startedAt = System.currentTimeMillis()
+            startedAt = System.currentTimeMillis(),
+            maxApiRequests = options.maxApiRequests.coerceAtLeast(0),
+            deadlineAt = options.deadlineFrom(System.currentTimeMillis())
         )
         AgentService.start(context)
         val newJob = scope.launch {
             try {
                 if (startDelayMs > 0L) delay(startDelayMs)
-                runner.run(taskId, trimmed)
+                runner.run(taskId, trimmed, images)
             } catch (t: Throwable) {
                 Logx.e("Agent", "任务协程异常", t)
                 _state.update {
@@ -135,6 +153,37 @@ class AgentEngine(
         }
         job = newJob
         true
+    }
+
+    /** Adds a user-approved amount to the active run's existing budget limits. */
+    fun addBudget(requests: Int, minutes: Int) {
+        if (!_state.value.budgetBlocked) return
+        val safeRequests = requests.coerceIn(0, 10000)
+        val safeMinutes = minutes.coerceIn(0, 1440)
+        if (safeRequests == 0 && safeMinutes == 0) return
+        _state.update { current ->
+            current.copy(
+                maxApiRequests = if (current.maxApiRequests == 0) 0
+                    else (current.maxApiRequests + safeRequests).coerceAtMost(10000),
+                deadlineAt = if (current.deadlineAt == 0L) 0L
+                    else maxOf(current.deadlineAt, System.currentTimeMillis()) + safeMinutes * 60_000L,
+                budgetBlocked = false,
+                status = AgentStatus.RUNNING,
+                message = "继续执行…"
+            )
+        }
+        persistTaskCaps()
+    }
+
+    private fun persistTaskCaps() {
+        val current = _state.value
+        runCatching {
+            db.updateTaskCaps(
+                current.taskId,
+                current.maxApiRequests,
+                (current.deadlineAt - current.startedAt).coerceAtLeast(0L)
+            )
+        }
     }
 
     fun stop() {

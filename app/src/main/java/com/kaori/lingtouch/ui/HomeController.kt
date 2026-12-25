@@ -1,6 +1,7 @@
 package com.kaori.lingtouch.ui
 
 import android.content.DialogInterface
+import android.app.DatePickerDialog
 import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
@@ -10,9 +11,12 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -23,7 +27,12 @@ import com.kaori.lingtouch.R
 import com.kaori.lingtouch.accessibility.AccessibilityBridge
 import com.kaori.lingtouch.agent.AgentStatus
 import com.kaori.lingtouch.agent.AgentUiState
+import com.kaori.lingtouch.agent.ScreenDataPolicy
+import com.kaori.lingtouch.agent.TaskRunOptions
 import com.kaori.lingtouch.api.ApiOutcome
+import com.kaori.lingtouch.chat.ChatAttachment
+import com.kaori.lingtouch.chat.AttachmentCodec
+import com.kaori.lingtouch.chat.AttachmentLoader
 import com.kaori.lingtouch.chat.ChatEngine
 import com.kaori.lingtouch.chat.ChatExporter
 import com.kaori.lingtouch.chat.ChatMessage
@@ -32,6 +41,8 @@ import com.kaori.lingtouch.chat.ChatRef
 import com.kaori.lingtouch.chat.ChatSession
 import com.kaori.lingtouch.chat.ChatStore
 import com.kaori.lingtouch.chat.WorkFileTools
+import com.kaori.lingtouch.chat.WorkspaceFileActions
+import com.kaori.lingtouch.chat.WorkspacePatchEngine
 import com.kaori.lingtouch.chat.WorkRun
 import com.kaori.lingtouch.chat.WorkRunStatus
 import com.kaori.lingtouch.chat.WorkspaceFormats
@@ -48,6 +59,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -70,6 +83,24 @@ class HomeController(
     private var modelOverride = ""
     private val items = mutableListOf<ChatItem>()
     private val refs = mutableListOf<ChatRef>()
+
+    private val attachmentBox: AttachmentDraftBox by lazy {
+        AttachmentDraftBox(
+            activity = activity,
+            scope = activity.lifecycleScope,
+            chips = binding.attachChips,
+            scroll = binding.attachScroll,
+            launchImages = {
+                runCatching {
+                    pickImages.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+            },
+            launchFiles = { runCatching { pickFiles.launch(arrayOf("*/*")) } }
+        )
+    }
+
     private var running = false
     private var sendJob: Job? = null
     private var controlTaskId = -1L
@@ -90,6 +121,8 @@ class HomeController(
     private var workToolsUri = ""
     private var workRun: WorkRun? = null
 
+    private data class WorkChangeRow(val path: String, val kind: String, val diff: String)
+
     private val pickDirectory = activity.registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri -> onDirectoryPicked(uri) }
@@ -97,6 +130,14 @@ class HomeController(
     private val createDocument = activity.registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri -> if (uri != null) writeExport(uri) }
+
+    private val pickImages = activity.registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AttachmentLoader.MAX_ATTACHMENTS)
+    ) { uris -> attachmentBox.onPicked(uris) }
+
+    private val pickFiles = activity.registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> attachmentBox.onPicked(uris) }
 
     init {
         binding.chatList.layoutManager = LinearLayoutManager(activity)
@@ -113,7 +154,12 @@ class HomeController(
         binding.historyChip.setOnClickListener { showHistory() }
         binding.exportChip.setOnClickListener { exportConversation() }
         binding.newChatChip.setOnClickListener { newSession() }
+        binding.workChangesChip.setOnClickListener { showWorkChanges() }
+        binding.workTemplatesChip.setOnClickListener { showWorkTemplates() }
         binding.refButton.setOnClickListener { showReferencePicker() }
+        binding.attachButton.setOnClickListener {
+            if (!running) attachmentBox.showPicker()
+        }
         binding.refClear.setOnClickListener {
             refs.clear()
             renderRefs()
@@ -159,6 +205,15 @@ class HomeController(
         renderChips()
         renderPermissionHint()
         renderRunning()
+    }
+
+    /** Receives a temporary shared report URI into the removable Work-mode draft. */
+    fun receiveResearchReport(uri: Uri) {
+        if (running) return
+        if (mode != ChatMode.WORK) switchMode(ChatMode.WORK)
+        binding.input.setText(activity.getString(R.string.share_research_prompt))
+        binding.input.setSelection(binding.input.text?.length ?: 0)
+        attachmentBox.onPicked(listOf(uri))
     }
 
     fun onShown() {
@@ -207,6 +262,7 @@ class HomeController(
         binding.workRunButton.visibility = View.GONE
         app.settings.update { it.copy(lastMode = target.name) }
         refs.clear()
+        attachmentBox.clear()
         modelOverride = ""
         session = null
         items.clear()
@@ -262,6 +318,7 @@ class HomeController(
         updateWorkLiveCard(null)
         modelOverride = ""
         refs.clear()
+        attachmentBox.clear()
         items.clear()
         renderMessages()
         renderChips()
@@ -354,7 +411,8 @@ class HomeController(
         if (running) return
         val text = binding.input.text?.toString()?.trim().orEmpty()
         val selectedRefs = refs.toList()
-        if (text.isEmpty() && selectedRefs.isEmpty()) return
+        val selectedAttachments = attachmentBox.snapshot()
+        if (text.isEmpty() && selectedRefs.isEmpty() && selectedAttachments.isEmpty()) return
         if (!app.settings.hasApiKey.value) {
             promptApiKey()
             return
@@ -381,13 +439,15 @@ class HomeController(
 
         binding.input.setText("")
         refs.clear()
+        attachmentBox.clear()
         renderRefs()
         running = true
         renderRunning()
         val refsSnapshot = selectedRefs
+        val attachmentsSnapshot = selectedAttachments
         sendJob = activity.lifecycleScope.launch {
             try {
-                sendInternal(text, refsSnapshot)
+                sendInternal(text, refsSnapshot, attachmentsSnapshot)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 running = false
@@ -397,19 +457,40 @@ class HomeController(
         }
     }
 
-    private suspend fun sendInternal(text: String, selectedRefs: List<ChatRef>) {
-        val current = ensureSession(text.ifBlank { selectedRefs.firstOrNull()?.label.orEmpty() })
-        val refsJson = refsMeta(selectedRefs)
+    private suspend fun sendInternal(
+        text: String,
+        selectedRefs: List<ChatRef>,
+        selectedAttachments: List<ChatAttachment>
+    ) {
+        val current = ensureSession(
+            text.ifBlank {
+                selectedRefs.firstOrNull()?.label
+                    ?: selectedAttachments.firstOrNull()?.name.orEmpty()
+            }
+        )
+        val refsJson = AttachmentCodec.mergeIntoMeta(refsMeta(selectedRefs), selectedAttachments)
         val userMessage = withContext(Dispatchers.IO) {
             store.addMessage(current.id, "user", text, meta = refsJson)
         }
         items.add(ChatItem.of(userMessage))
         renderMessages()
-        val refsContext = buildRefsContext(selectedRefs)
+        val attachmentContext = AttachmentCodec.contextBlock(selectedAttachments)
+        val context = listOf(buildRefsContext(selectedRefs), attachmentContext)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        val model = modelOverride.ifBlank { app.settings.state.value.model }
+        val images = selectedAttachments.mapNotNull { it.imageJpeg }
+        val vision = images.isNotEmpty() && app.catalog.supportsVision(model)
+        val promptContext = if (images.isNotEmpty() && !vision) {
+            context + "\n\n[提示] 当前模型未启用图像输入，图片未随请求发送，仅提供了文件名。"
+        } else {
+            context
+        }
+        val sentImages = if (vision) images else emptyList()
         when (mode) {
-            ChatMode.CHAT -> runEngine(current, userMessage.id, refsContext, work = false)
-            ChatMode.WORK -> runEngine(current, userMessage.id, refsContext, work = true)
-            ChatMode.CONTROL -> startControl(current, text)
+            ChatMode.CHAT -> runEngine(current, userMessage.id, promptContext, work = false, images = sentImages)
+            ChatMode.WORK -> runEngine(current, userMessage.id, promptContext, work = true, images = sentImages)
+            ChatMode.CONTROL -> startControl(current, text, promptContext, sentImages)
         }
     }
 
@@ -418,7 +499,8 @@ class HomeController(
         userMessageId: Long,
         refsContext: String,
         work: Boolean,
-        resumeRunId: Long = 0
+        resumeRunId: Long = 0,
+        images: List<ByteArray> = emptyList()
     ) {
         val listener = object : ChatEngine.Listener {
             override fun onStart() {
@@ -526,7 +608,8 @@ class HomeController(
                 refsContext = refsContext,
                 tools = tools,
                 listener = listener,
-                resumeRunId = resumeRunId
+                resumeRunId = resumeRunId,
+                images = images
             )
         } else {
             engine.sendChat(
@@ -534,13 +617,34 @@ class HomeController(
                 modelOverride = modelOverride,
                 userMessageId = userMessageId,
                 refsContext = refsContext,
-                listener = listener
+                listener = listener,
+                images = images
             )
         }
     }
 
-    private suspend fun startControl(current: ChatSession, goal: String) {
-        val started = app.agent.start(goal, modelOverride)
+    private suspend fun startControl(
+        current: ChatSession,
+        text: String,
+        attachmentContext: String,
+        images: List<ByteArray>
+    ) {
+        val goal = listOf(
+            text.ifBlank { activity.getString(R.string.chat_attach_only_goal) },
+            attachmentContext
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+        val config = app.settings.state.value
+        val options = TaskSetupDialog.show(
+            activity,
+            TaskRunOptions(screenData = ScreenDataPolicy(true, config.ocrEnabled, config.sendScreenshots))
+        ) ?: run {
+            running = false
+            sendJob = null
+            renderRunning()
+            withContext(Dispatchers.IO) { store.addMessage(current.id, "assistant", activity.getString(R.string.task_setup_cancelled)) }
+            return
+        }
+        val started = app.agent.start(goal, modelOverride, images = images, options = options)
         if (!started) {
             running = false
             sendJob = null
@@ -811,6 +915,338 @@ class HomeController(
 
     // ------------------------------------------------------------------ ui state
 
+    private fun showWorkChanges() {
+        if (mode != ChatMode.WORK) return
+        val current = session
+        if (currentWorkUri().isBlank()) {
+            Toast.makeText(activity, R.string.chat_cwd_required, Toast.LENGTH_SHORT).show()
+            pickDirectory()
+            return
+        }
+        if (current == null) {
+            Toast.makeText(activity, R.string.work_changes_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        activity.lifecycleScope.launch {
+            try {
+                val tools = workTools(current)
+                val entries = withContext(Dispatchers.IO) {
+                    store.latestUndoGroup(current.id, tools.treeUri.toString())
+                }
+                val rows = withContext(Dispatchers.IO) {
+                    entries.map { entry ->
+                        val present = try {
+                            tools.resolve(entry.path)
+                            true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        val afterText = if (present) {
+                            try { tools.read(entry.path, "text", 1_000_000) } catch (_: Throwable) { null }
+                        } else null
+                        val beforeText = entry.beforeBytes
+                            ?.takeIf { !WorkFileTools.looksBinary(it) }
+                            ?.let { String(it, Charsets.UTF_8) }
+                        val kind = when {
+                            !entry.existedBefore && present -> activity.getString(R.string.work_change_added)
+                            entry.existedBefore && !present -> activity.getString(R.string.work_change_deleted)
+                            else -> activity.getString(R.string.work_change_modified)
+                        }
+                        val diff = if (beforeText != null || afterText != null) {
+                            WorkspacePatchEngine.preview(entry.path, beforeText, afterText.orEmpty(), 4_000)
+                        } else {
+                            activity.getString(R.string.work_change_no_text_diff)
+                        }
+                        WorkChangeRow(entry.path, kind, diff)
+                    }
+                }
+                showWorkChangesDialog(current, tools, rows)
+            } catch (error: Throwable) {
+                Toast.makeText(activity, error.message ?: activity.getString(R.string.work_changes_load_failed), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showWorkChangesDialog(current: ChatSession, tools: WorkFileTools, rows: List<WorkChangeRow>) {
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (16 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding / 2, padding, padding / 2)
+        }
+        if (rows.isEmpty()) {
+            content.addView(TextView(activity).apply {
+                text = activity.getString(R.string.work_changes_empty)
+                setTextColor(resources.getColor(R.color.lt_text_secondary, activity.theme))
+            })
+        } else {
+            rows.forEach { row ->
+                val item = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val header = TextView(activity).apply {
+                    text = "${row.kind} · ${row.path}"
+                    textSize = 14f
+                    setPadding(0, 12, 0, 12)
+                    setTextColor(resources.getColor(R.color.lt_text_primary, activity.theme))
+                    isClickable = true
+                    isFocusable = true
+                }
+                val detail = TextView(activity).apply {
+                    text = row.diff
+                    textSize = 12f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    visibility = View.GONE
+                    setPadding(0, 0, 0, 12)
+                    setTextColor(resources.getColor(R.color.lt_text_secondary, activity.theme))
+                }
+                header.setOnClickListener {
+                    detail.visibility = if (detail.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                item.addView(header)
+                item.addView(detail)
+                content.addView(item, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+        }
+        val scroll = ScrollView(activity).apply {
+            addView(content, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.work_changes_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.work_changes_undo, null)
+            .setNegativeButton(R.string.action_close, null)
+            .create()
+        dialog.setOnShowListener {
+            val undo = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+            undo.isEnabled = rows.isNotEmpty()
+            undo.setOnClickListener {
+                undo.isEnabled = false
+                activity.lifecycleScope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            WorkspaceFileActions(tools, store, current.id)
+                                .execute("undo_last_change", JSONObject())
+                        }
+                        dialog.dismiss()
+                        Toast.makeText(activity, result, Toast.LENGTH_LONG).show()
+                    } catch (error: Throwable) {
+                        undo.isEnabled = true
+                        Toast.makeText(activity, error.message ?: activity.getString(R.string.work_changes_undo_failed), Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showWorkTemplates() {
+        if (mode != ChatMode.WORK) return
+        val templates = WorkTaskTemplateStore(activity).all()
+        val labels = templates.map { it.name } + listOf(
+            activity.getString(R.string.work_template_pdf_month),
+            activity.getString(R.string.work_template_save_current)
+        )
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.work_templates_title)
+            .setItems(labels.toTypedArray()) { _, index ->
+                when {
+                    index < templates.size -> applyWorkTemplate(templates[index])
+                    index == templates.size -> showPdfMonthTemplate()
+                    else -> saveCurrentWorkTemplate()
+                }
+            }
+            .setNegativeButton(R.string.action_close, null)
+            .show()
+    }
+
+    private fun saveCurrentWorkTemplate() {
+        val prompt = binding.input.text?.toString().orEmpty().trim()
+        if (prompt.isBlank()) {
+            Toast.makeText(activity, R.string.work_template_save_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val nameInput = EditText(activity).apply {
+            hint = activity.getString(R.string.work_template_name_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.work_template_save_title)
+            .setView(nameInput)
+            .setPositiveButton(R.string.action_save, null)
+            .setNegativeButton(R.string.action_cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    WorkTaskTemplateStore(activity).save(nameInput.text?.toString().orEmpty(), prompt)
+                    dialog.dismiss()
+                    Toast.makeText(activity, R.string.work_template_saved, Toast.LENGTH_SHORT).show()
+                } catch (error: Throwable) {
+                    nameInput.error = error.message ?: activity.getString(R.string.work_template_save_failed)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun applyWorkTemplate(template: SavedWorkTemplate) {
+        val pattern = Regex("\\{\\{([^{}]+)}}")
+        val keys = pattern.findAll(template.prompt).map { it.groupValues[1].trim() }.distinct().toList()
+        if (keys.isEmpty()) {
+            binding.input.setText(template.prompt)
+            binding.input.setSelection(binding.input.text?.length ?: 0)
+            return
+        }
+        val form = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (20 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding / 2, padding, 0)
+        }
+        val fields = keys.map { key ->
+            val input = EditText(activity).apply {
+                hint = key
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            }
+            form.addView(input, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            key to input
+        }
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.work_template_parameters)
+            .setView(form)
+            .setPositiveButton(R.string.work_template_apply, null)
+            .setNegativeButton(R.string.action_cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val values = fields.associate { it.first to it.second.text?.toString().orEmpty().trim() }
+                val missing = values.filterValues { it.isBlank() }.keys.firstOrNull()
+                if (missing != null) {
+                    fields.firstOrNull { it.first == missing }?.second?.error = activity.getString(R.string.work_template_required)
+                    return@setOnClickListener
+                }
+                val completed = pattern.replace(template.prompt) { match ->
+                    values[match.groupValues[1].trim()].orEmpty()
+                }
+                binding.input.setText(completed)
+                binding.input.setSelection(binding.input.text?.length ?: 0)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showPdfMonthTemplate() {
+        if (currentWorkUri().isBlank()) {
+            Toast.makeText(activity, R.string.chat_cwd_required, Toast.LENGTH_SHORT).show()
+            pickDirectory()
+            return
+        }
+        val now = Calendar.getInstance()
+        val picker = DatePickerDialog(
+            activity,
+            { _, year, month, _ -> previewPdfMonthArchive(year, month + 1) },
+            now.get(Calendar.YEAR),
+            now.get(Calendar.MONTH),
+            now.get(Calendar.DAY_OF_MONTH)
+        )
+        picker.setTitle(R.string.work_pdf_month_title)
+        picker.show()
+    }
+
+    private fun previewPdfMonthArchive(year: Int, month: Int) {
+        val current = session
+        if (current == null) {
+            Toast.makeText(activity, R.string.work_changes_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        activity.lifecycleScope.launch {
+            try {
+                val tools = workTools(current)
+                val allFiles = withContext(Dispatchers.IO) { tools.walk(1_200) }
+                val archiveRoot = String.format(Locale.US, "%04d-%02d", year, month)
+                val knownPaths = allFiles.map { it.path }.toSet()
+                val pdfs = allFiles.filter { file ->
+                    !file.isDir &&
+                        (file.name.endsWith(".pdf", ignoreCase = true) || file.mime.equals("application/pdf", true))
+                }
+                var unknownDate = 0
+                var tooLarge = 0
+                var targetExists = 0
+                val candidates = pdfs.filter { file ->
+                    if (file.modifiedAt <= 0L) {
+                        unknownDate++
+                        false
+                    } else {
+                        val fileDate = Calendar.getInstance().apply { timeInMillis = file.modifiedAt }
+                        if (fileDate.get(Calendar.YEAR) != year || fileDate.get(Calendar.MONTH) + 1 != month) {
+                            false
+                        } else if (file.path == archiveRoot || file.path.startsWith("$archiveRoot/")) {
+                            false
+                        } else if (file.size > 4L * 1024 * 1024) {
+                            tooLarge++
+                            false
+                        } else if ("$archiveRoot/${file.path}" in knownPaths) {
+                            targetExists++
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                }
+                val snapshotKb = candidates.sumOf { it.size } / 1024L
+                if (candidates.size > 400) {
+                    Toast.makeText(activity, activity.getString(R.string.work_pdf_too_many, candidates.size), Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val preview = buildString {
+                    append(activity.getString(R.string.work_pdf_preview_summary, candidates.size, archiveRoot))
+                    append("\n\n").append(activity.getString(R.string.work_pdf_preview_filters, targetExists, tooLarge, unknownDate))
+                    append(System.lineSeparator()).append(activity.getString(R.string.work_pdf_preview_total, snapshotKb))
+                    if (candidates.isNotEmpty()) {
+                        append("\n\n")
+                        candidates.take(100).forEach { append(it.path).append(" → ").append(archiveRoot).append('/').append(it.path).append('\n') }
+                        if (candidates.size > 100) {
+                            append(activity.getString(R.string.work_pdf_preview_more, candidates.size - 100))
+                        }
+                    }
+                }.take(12_000)
+                val dialog = MaterialAlertDialogBuilder(activity)
+                    .setTitle(R.string.work_pdf_month_title)
+                    .setMessage(preview)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.work_pdf_run, null)
+                    .create()
+                dialog.setOnShowListener {
+                    val run = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                    run.isEnabled = candidates.isNotEmpty() && snapshotKb <= 64 * 1024L
+                    run.setOnClickListener {
+                        run.isEnabled = false
+                        activity.lifecycleScope.launch {
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    WorkspaceFileActions(tools, store, current.id)
+                                        .moveFiles(candidates.map { it.path }, archiveRoot)
+                                }
+                                dialog.dismiss()
+                                Toast.makeText(activity, result, Toast.LENGTH_LONG).show()
+                            } catch (error: Throwable) {
+                                run.isEnabled = true
+                                Toast.makeText(activity, error.message ?: activity.getString(R.string.work_pdf_move_failed), Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+                dialog.show()
+            } catch (error: Throwable) {
+                Toast.makeText(activity, error.message ?: activity.getString(R.string.work_pdf_scan_failed), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun renderMode() {
         binding.emptyTitle.text = when (mode) {
             ChatMode.CONTROL -> activity.getString(R.string.chat_empty_title_control)
@@ -858,6 +1294,8 @@ class HomeController(
             activity.getString(R.string.chat_cwd_value, currentWorkName())
         }
         binding.cwdChip.visibility = View.VISIBLE
+        binding.workChangesChip.visibility = if (mode == ChatMode.WORK) View.VISIBLE else View.GONE
+        binding.workTemplatesChip.visibility = if (mode == ChatMode.WORK) View.VISIBLE else View.GONE
     }
 
     private fun renderRunning() {
@@ -869,6 +1307,9 @@ class HomeController(
         binding.modelChip.isEnabled = !running
         binding.cwdChip.isEnabled = !running
         binding.refButton.isEnabled = !running
+        binding.attachButton.isEnabled = !running
+        binding.workChangesChip.isEnabled = !running
+        binding.workTemplatesChip.isEnabled = !running
         if (mode == ChatMode.WORK) updateWorkLiveCard(workRun)
         else if (mode == ChatMode.CHAT) {
             binding.liveCard.visibility = View.GONE

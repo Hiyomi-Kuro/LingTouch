@@ -59,12 +59,13 @@ class TaskRunner(
     private val onFinished: (Long) -> Unit,
     private val modeMemory: () -> String,
     private val modelOverride: () -> String = { "" },
+    private val screenDataPolicy: () -> ScreenDataPolicy = { ScreenDataPolicy() },
 ) {
     private val compressor = ContextCompressor()
     private val loop = LoopDetector()
 
-    suspend fun run(taskId: Long, goal: String) {
-        val session = Session(taskId, goal)
+    suspend fun run(taskId: Long, goal: String, images: List<ByteArray> = emptyList()) {
+        val session = Session(taskId, goal, images)
         session.modeMemory = modeMemory()
         loop.reset()
         Logx.i("Agent", "任务 $taskId 开始：${goal.take(80)}")
@@ -104,8 +105,10 @@ class TaskRunner(
         val screen = ScreenState.from(
             tree,
             accessibility = connected,
-            ocr = settings.state.value.ocrEnabled
+            ocr = screenDataPolicy().includeOcr
         )
+        s.screen = screen
+        if (!ensureScreenConsent(s, screen.packageName)) return true
         refreshMemory(s, screen.packageName)
         s.screen = screen
         publish(status = AgentStatus.RUNNING, message = "观察界面…", screen = screen.label)
@@ -119,7 +122,7 @@ class TaskRunner(
             failures = s.failures,
             memoryText = memoryText,
             screen = screen,
-            uiText = tree?.screenText().orEmpty()
+            uiText = if (screenDataPolicy().includeUiText) tree?.screenText().orEmpty() else ""
         )
         publish(
             status = AgentStatus.PLANNING,
@@ -137,7 +140,8 @@ class TaskRunner(
             screen = screen,
             lastResult = s.lastResult,
             tree = tree,
-            selectedModel = requestedModel
+            selectedModel = requestedModel,
+            policy = screenDataPolicy()
         )
         s.budget = s.budget.estimate(observation.estimatedPromptTokens)
         publishBudget(s)
@@ -146,14 +150,22 @@ class TaskRunner(
         val model = observation.visionModel.ifBlank { requestedModel }
         val messages = listOf(
             ApiMessage("system", PromptBuilder.system(s.modeMemory)),
-            ApiMessage("user", PromptBuilder.user(observation.json), observation.images)
+            ApiMessage(
+                "user",
+                PromptBuilder.user(observation.json),
+                if (s.stepIndex == 0) observation.images + s.initialImages else observation.images
+            )
         )
         val requestTimeout = config.timeoutSeconds.coerceIn(15, 600) * 1000L
+        if (!awaitTaskBudget(s)) return true
         s.budget = s.budget.request()
+        publishBudget(s)
         var outcome = requestJson(model, messages, jsonMode = true, requestTimeout)
         if (outcome is ApiOutcome.Err && outcome.error.kind == ApiErrorKind.BAD_REQUEST) {
             // Some providers reject response_format; retry once with plain JSON instructions.
+            if (!awaitTaskBudget(s)) return true
             s.budget = s.budget.request()
+            publishBudget(s)
             outcome = requestJson(model, messages, jsonMode = false, requestTimeout)
         }
         when (outcome) {
@@ -728,6 +740,53 @@ class TaskRunner(
         s.memoryContext = memory.contextFor(s.goal, packageName, s.appVersion)
     }
 
+    private suspend fun ensureScreenConsent(s: Session, packageName: String): Boolean {
+        if (packageName.isBlank()) return true
+        val appLabel = apps.findByPackage(packageName)?.label?.takeIf { it.isNotBlank() } ?: packageName
+        val policy = screenDataPolicy()
+        val channels = buildList {
+            if (policy.includeUiText) add(context.getString(R.string.task_screen_ui))
+            if (policy.includeOcr) add(context.getString(R.string.task_screen_ocr))
+            if (policy.includeScreenshot) add(context.getString(R.string.task_screen_screenshot))
+        }
+        if (channels.isEmpty() || !s.approvedPackages.add(packageName)) return true
+        val description = context.getString(
+            R.string.task_screen_consent,
+            appLabel,
+            channels.joinToString("、")
+        )
+        publish(status = AgentStatus.WAITING_USER, message = "确认本应用的屏幕数据授权…")
+        val allowed = confirmation.request(description, Risk.MEDIUM)
+        if (!allowed) {
+            s.approvedPackages.remove(packageName)
+            s.failure = FailureInfo(FailureKind.PERMISSION_DENIED, "用户未授权向 $appLabel 发送屏幕内容", s.stepIndex)
+            return false
+        }
+        return true
+    }
+
+    private suspend fun awaitTaskBudget(s: Session): Boolean {
+        while (!cancelled()) {
+            val current = state.value
+            val requestLimitReached = current.maxApiRequests > 0 && s.budget.apiRequests >= current.maxApiRequests
+            val timeLimitReached = current.deadlineAt > 0L && System.currentTimeMillis() >= current.deadlineAt
+            if (!requestLimitReached && !timeLimitReached) {
+                if (current.budgetBlocked) state.update { it.copy(budgetBlocked = false) }
+                return true
+            }
+            if (!current.budgetBlocked) {
+                val message = context.getString(
+                    R.string.task_budget_blocked,
+                    current.currentStep,
+                    s.budget.displayText()
+                )
+                state.update { it.copy(status = AgentStatus.WAITING_USER, budgetBlocked = true, message = message) }
+            }
+            delay(250)
+        }
+        return false
+    }
+
     private suspend fun awaitResume() {
         while (paused() && !cancelled()) delay(150)
     }
@@ -755,6 +814,7 @@ class TaskRunner(
     }
 
     private fun publishBudget(s: Session) {
+        runCatching { db.updateTaskBudget(s.taskId, s.budget) }
         state.update {
             it.copy(
                 apiRequests = s.budget.apiRequests,
@@ -863,11 +923,16 @@ class TaskRunner(
         onFinished(s.taskId)
     }
 
-    private inner class Session(val taskId: Long, val goal: String) {
+    private inner class Session(
+        val taskId: Long,
+        val goal: String,
+        val initialImages: List<ByteArray> = emptyList()
+    ) {
         var plan: TaskPlan = TaskPlan.single(goal, Constraints.fromGoal(goal))
         val traces = mutableListOf<StepTrace>()
         val failures = mutableListOf<FailureInfo>()
         var budget = TaskBudget()
+        val approvedPackages = mutableSetOf<String>()
         var stepIndex = 0
         var executedOk = 0
         var formatErrors = 0

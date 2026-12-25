@@ -189,6 +189,17 @@ class MainActivity : AppCompatActivity() {
             showTab(tabId)
             intent?.removeExtra(EXTRA_TAB_ID)
         }
+        if (intent?.action == Intent.ACTION_SEND) {
+            val sharedUri = runCatching {
+                (intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
+                    ?: intent.clipData?.getItemAt(0)?.uri
+            }.getOrNull()
+            if (sharedUri != null) {
+                showTab(R.id.tab_home)
+                home.receiveResearchReport(sharedUri)
+                intent.removeExtra(Intent.EXTRA_STREAM)
+            }
+        }
         val resultTaskId = intent?.getLongExtra(EXTRA_RESULT_TASK_ID, -1L) ?: -1L
         if (resultTaskId > 0) {
             pendingResultTaskId = resultTaskId

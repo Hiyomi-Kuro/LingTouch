@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.kaori.lingtouch.R
 import com.kaori.lingtouch.agent.AgentStepUi
+import com.kaori.lingtouch.agent.TaskBudget
 import com.kaori.lingtouch.api.ModelInfo
 import com.kaori.lingtouch.apps.ActivityEntry
 import com.kaori.lingtouch.apps.InstalledApp
@@ -155,7 +156,25 @@ class TaskAdapter(private val onClick: (TaskEntity) -> Unit) :
         val b = holder.binding
         val context = holder.itemView.context
         b.taskRowGoal.text = item.goal
-        b.taskRowMeta.text = "${Format.time(item.startedAt)} · ${item.stepCount} 步"
+        val meta = mutableListOf(Format.time(item.startedAt), "${item.stepCount} 步")
+        if (item.apiRequests > 0 || item.estimatedTokens > 0 || item.promptTokens > 0) {
+            meta.add(
+                TaskBudget(
+                    item.apiRequests,
+                    item.promptTokens,
+                    item.completionTokens,
+                    item.estimatedTokens,
+                    item.exactUsage
+                ).displayText()
+            )
+        }
+        if (item.maxApiRequests > 0 || item.maxDurationMs > 0) {
+            val caps = mutableListOf<String>()
+            if (item.maxApiRequests > 0) caps.add("上限 API ${item.maxApiRequests}")
+            if (item.maxDurationMs > 0) caps.add("≤${item.maxDurationMs / 60_000L} 分钟")
+            meta.add(caps.joinToString(" · "))
+        }
+        b.taskRowMeta.text = meta.joinToString(" · ")
         b.taskRowStatus.text = statusLabel(context, item)
         b.taskRowStatus.setTextColor(
             ContextCompat.getColor(

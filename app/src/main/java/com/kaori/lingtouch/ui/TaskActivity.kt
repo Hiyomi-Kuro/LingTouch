@@ -1,6 +1,9 @@
 package com.kaori.lingtouch.ui
 
 import android.net.Uri
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -11,11 +14,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kaori.lingtouch.LingTouchApp
 import com.kaori.lingtouch.R
 import com.kaori.lingtouch.agent.AgentStatus
 import com.kaori.lingtouch.agent.AgentStepUi
 import com.kaori.lingtouch.agent.AgentUiState
+import com.kaori.lingtouch.agent.TaskBudget
 import com.kaori.lingtouch.databinding.ActivityTaskBinding
 import com.kaori.lingtouch.memory.TaskEntity
 import com.kaori.lingtouch.memory.TaskStepEntity
@@ -70,6 +75,7 @@ class TaskActivity : AppCompatActivity() {
             renderReasoning()
         }
         binding.exportTaskButton.setOnClickListener { exportTask() }
+        binding.taskBudgetAddButton.setOnClickListener { showBudgetDialog() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -106,6 +112,7 @@ class TaskActivity : AppCompatActivity() {
         binding.taskMessage.text = state.message
         binding.taskPlan.text = planText(state.plan, state.subGoals.map { it.line() })
         binding.taskBudget.text = state.budgetText
+        binding.taskBudgetAddButton.visibility = if (state.budgetBlocked) View.VISIBLE else View.GONE
         binding.taskProgress.visibility = if (state.isActive) View.VISIBLE else View.GONE
         binding.stopTaskButton.isEnabled = state.isActive
         binding.pauseTaskButton.isEnabled = state.isActive
@@ -122,6 +129,37 @@ class TaskActivity : AppCompatActivity() {
         if (state.steps.isNotEmpty()) {
             binding.stepsList.scrollToPosition(maxOf(0, state.steps.size - 1))
         }
+    }
+
+    private fun showBudgetDialog() {
+        val requests = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.task_budget_add_requests)
+            setText("10")
+        }
+        val minutes = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.task_budget_add_minutes)
+            setText("5")
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, 0, pad, 0)
+            addView(requests)
+            addView(minutes)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.task_budget_add_title)
+            .setView(content)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_continue) { _, _ ->
+                app.agent.addBudget(
+                    requests.text.toString().toIntOrNull() ?: 0,
+                    minutes.text.toString().toIntOrNull() ?: 0
+                )
+            }
+            .show()
     }
 
     private fun renderReasoning() {
@@ -158,7 +196,18 @@ class TaskActivity : AppCompatActivity() {
             binding.taskStatus.text = statusLabel(task.status)
             binding.taskMessage.text = task.summary ?: ""
             binding.taskPlan.text = planTextFromJson(task.plan)
-            binding.taskBudget.text = ""
+            val usage = TaskBudget(
+                task.apiRequests,
+                task.promptTokens,
+                task.completionTokens,
+                task.estimatedTokens,
+                task.exactUsage
+            ).displayText()
+            val limits = mutableListOf<String>()
+            if (task.maxApiRequests > 0) limits.add("上限 API ${task.maxApiRequests}")
+            if (task.maxDurationMs > 0) limits.add("时间上限 ${task.maxDurationMs / 60_000L} 分钟")
+            binding.taskBudget.text = if (limits.isEmpty()) usage else usage + " · " + limits.joinToString(" · ")
+            binding.taskBudgetAddButton.visibility = View.GONE
             binding.taskProgress.visibility = View.GONE
             binding.stopTaskButton.isEnabled = false
             binding.pauseTaskButton.isEnabled = false

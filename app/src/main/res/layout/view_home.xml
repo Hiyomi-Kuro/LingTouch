@@ -128,6 +128,21 @@
                     app:iconGravity="textStart"
                     app:iconPadding="4dp"
                     app:iconSize="16dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/workChangesChip"
+                    style="@style/Widget.LingTouch.ChipButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:text="@string/work_changes_button"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/workTemplatesChip"
+                    style="@style/Widget.LingTouch.ChipButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:text="@string/work_templates_button"
+                    android:textSize="12sp" />
             </LinearLayout>
         </HorizontalScrollView>
     </LinearLayout>
@@ -265,6 +280,24 @@
             app:tint="@color/lt_text_secondary" />
     </LinearLayout>
 
+    <HorizontalScrollView
+        android:id="@+id/attachScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/attachChips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:chipSpacingHorizontal="6dp"
+            app:chipSpacingVertical="2dp"
+            app:singleLine="true" />
+    </HorizontalScrollView>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -273,6 +306,17 @@
         android:paddingStart="8dp"
         android:paddingTop="2dp"
         android:paddingEnd="8dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/attachButton"
+            style="@style/Widget.LingTouch.ChipButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="@string/chat_attach_add"
+            app:icon="@drawable/ic_attach"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/refButton"

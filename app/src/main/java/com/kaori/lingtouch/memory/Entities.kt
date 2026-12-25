@@ -27,7 +27,14 @@ data class TaskEntity(
     val startedAt: Long,
     val finishedAt: Long? = null,
     val stepCount: Int = 0,
-    val success: Boolean = false
+    val success: Boolean = false,
+    val apiRequests: Int = 0,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val estimatedTokens: Int = 0,
+    val exactUsage: Boolean = false,
+    val maxApiRequests: Int = 0,
+    val maxDurationMs: Long = 0L
 )
 
 data class TaskStepEntity(

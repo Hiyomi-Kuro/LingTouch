@@ -46,6 +46,10 @@ object ChatExporter {
                 append("\n### 思考过程\n\n").append(message.reasoning.trim()).append('\n')
             }
             append("\n### 回答\n\n").append(message.content.trim()).append('\n')
+            AttachmentCodec.labelsFromMeta(message.meta).takeIf { it.isNotEmpty() }?.let { labels ->
+                append("\n### 附件\n\n")
+                labels.forEach { append("- ").append(it).append('\n') }
+            }
             stepsOf(message.meta).takeIf { it.isNotEmpty() }?.let { steps ->
                 append("\n### 执行步骤\n\n")
                 steps.forEach { append("- ").append(it).append('\n') }

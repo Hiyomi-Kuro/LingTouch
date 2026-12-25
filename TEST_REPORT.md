@@ -181,3 +181,49 @@ bash gradlew --no-daemon \
 - 单元测试：16 个测试类共 116 项全部通过，0 失败（真实执行，非 NO-SOURCE）。
 - APK：`app/build/outputs/apk/debug/app-debug.apk`（63,452,147 字节），根目录副本 `app-debug.apk`，SHA-256 `fbeb9664fd0269ecc64e974e9c73c6c3f9217d1a758f4b023ccee00801da299f`；另存 `Download/LingTouch-app-debug-opencode-theme.apk`（哈希一致）。
 - 已校验：打包后的资源含浅色/夜间双色板、`monospace` 主题字体与系统栏明暗标记；未安装、未进行实机视觉与交互验证。
+
+---
+
+## 12. 2026-12-06 三种模式与数字助理面板的图片/文件上传
+
+- 目标：主界面「操控 / 对话 / 工作」三种模式与默认数字助理底部输入框都支持一次选择多张图片或多个文件，输入文字后一起发送；安装与实机测试按要求交由用户完成。
+- 输入框：新增回形针按钮与附件 chip 行；点击弹出「从相册选择图片（可多张）/ 选择文件（可多个）」，图片使用 AndroidX `PickMultipleVisualMedia` + `PickVisualMediaRequest(ImageOnly)` 调起系统相册选择器（API 33+ 为系统 Photo Picker，低版本由 AndroidX 自动回退），文件使用 `OpenMultipleDocuments` 的 `*/*`；每轮最多 8 个附件，chip 可单独移除；发送时与文字一起清空，切换模式或新建会话会清空草稿附件。
+- 附件处理（`chat/Attachments.kt`）：图片在 IO 线程读取、限 20 MB 源文件、按最长边 1280 px 下采样后转 JPEG(80) 作为图像 part 发送；文本文件限 400 KB 读取、提取 UTF-8 内容并附入提示；二进制 / PDF / 压缩包等只提供文件名、MIME 与大小，不伪造内容；提示上下文总量限 24,000 字符。
+- 发送链路：对话与工作模式的当前用户消息携带图片（`ApiMessage.images`，OpenAI / Responses / Anthropic / Gemini 四种协议均已支持）；工作模式的附件文本并入 `refsContext`；操控模式把附件上下文并入 goal，并在模型被目录标记为视觉模型时把图片放入首次规划请求（`AgentEngine.start(..., images)` → `TaskRunner.Session.initialImages`，仅第一步附加）。模型明确不支持图像时只发送文件名并附提示，避免 400。
+- 展示与导出：用户消息 meta 保存附件名（`attachments` 数组，保留原有 `refs`），消息气泡新增附件行；Markdown 导出增加「附件」小节。
+- 数字助理面板：底部输入行新增回形针按钮与 chip 行，与主界面共用 `AttachmentDraftBox` 和同一套 MIME / 大小 / 上下文规则；工作目录未选时会把文字与附件一起暂存，选完目录后继续发送。
+- 新增单元测试 `AttachmentCodecTest` 7 项：空附件、文本内容嵌入、二进制说明、meta 合并与标签解析、无附件保持原 meta、上下文预算截断、大小格式化。
+- 构建：`BUILD SUCCESSFUL in 1m 45s`，`:app:assembleDebug` 与 `:app:testDebugUnitTest` 同次通过，退出码 0。
+- 单元测试：19 个测试类共 129 项全部通过，0 失败（真实执行，非 NO-SOURCE）。
+- APK：`app/build/outputs/apk/debug/app-debug.apk`（65,304,537 字节），SHA-256 `15100bc078210e99b07e3131fc3feffe3f62f7ec591c003474a96effb8fd08fc`；另存 `Download/LingTouch-app-debug-attachments.apk`（哈希一致）。
+- 已校验：APK 内含 `attachButton / attachChips / attachScroll / assistAttach* / chatAttachments` 资源 id 与 8 条 `chat_attach_*` 文案；未安装、未进行实机选图/选文件与真实 API 多模态调用验证。
+
+---
+
+## 13. 2026-12-06 数字助理唤出时弹出系统文件管理器修复
+
+- 反馈：启动默认数字助理时弹出 Android 文件管理器，违反「唤出数字助理不改变前台应用」的既有要求。
+- 原因分析：数字助理面板里唯一会在无显式选择动作时调起系统文件选择器的路径，是状态栏在「工作」模式且未选择工作目录时调用 `pickWorkDirectory()`；浮层刚出现时，呼出助理的系统手势可能把最后一次触摸落到状态栏或面板按钮上。另外，从助理面板打开的 SAF 选择器会留在助理任务栈，重新唤出时可能被一同带回前台。
+- 修复：
+  - 状态栏在「工作」模式未选目录时不再直接打开系统文件夹选择器，只展开操作行并提示改用「工作目录」按钮；状态文案改为「工作 · 尚未选择工作目录 · 展开后选择目录」。
+  - 关闭助理面板改为 `finishAndRemoveTask()`，移除整个助理任务；`LingTouchAssistSession` 启动面板改用带 `CLEAR_TOP | SINGLE_TOP | NEW_TASK` 的 `AssistLauncher.intent`，避免残留的选择器页面被带回。
+  - 面板出现后的前 450ms 忽略触摸（`AssistActivity.dispatchTouchEvent`），避免系统唤出助理的手势在面板上留下一次误触（误关面板或误点按钮）。
+- 构建：`BUILD SUCCESSFUL in 1m 55s`，`:app:assembleDebug` 与 `:app:testDebugUnitTest` 同次执行，退出码 0。
+- 单元测试：19 个测试类共 129 项全部通过，0 失败。
+- APK：`app/build/outputs/apk/debug/app-debug.apk`（65,304,549 字节），SHA-256 `ffb32780f876a268312d05cbad4015d183d316e2aaee0e92bade709c0ce86081`；另存 `Download/LingTouch-app-debug-attachments.apk`（哈希一致）。
+- 未验证：实机唤出默认数字助理、面板触摸时序与前台应用保持，按要求交由用户安装测试。
+
+---
+
+## 14. 2026-12-06 数字助理任务残留 SAF 选择器（实机定位与修复）
+
+- 实机复现：用户要求通过 android-phone-adb 在真机（vivo V2309A / Android 14）上唤起默认数字助理。`dumpsys activity activities` 显示默认数字助理任务 `type=assistant` 的根 Activity 是 `com.android.documentsui/.picker.PickActivity`，Intent 为 `OPEN_DOCUMENT typ=*/*`，`launchedFromPackage=com.kaori.lingtouch`，`resultTo` 指向已经 `finish` 的 `AssistActivity`。即：之前的助理会话把系统文件选择器留在了助理任务根部；再次唤出时系统恢复该助理任务，半透明面板后面就是那个不透明的文件选择器，看起来像「启动助手弹出文件管理器」。
+- 原因：旧版本关闭助理面板用 `finish()`，而文件选择器仍在助理任务中；`FLAG_ACTIVITY_CLEAR_TOP` 只能在 AssistActivity 仍在任务中时清掉它上面的页面，无法清理「选择器已成为任务根」的顽固残留。
+- 修复：
+  - `AssistLauncher.intent` 增加 `FLAG_ACTIVITY_CLEAR_TASK`，语音交互会话与后备启动共用该 Intent；每次唤出助理都清空并重建助理任务，彻底清掉残留 SAF 选择器。
+  - 关闭面板继续使用 `finishAndRemoveTask()`；状态栏不再触发工作目录选择器；面板初现 450ms 内忽略触摸。
+- 实机验证：在真机上重新制造「助理任务里有文件选择器」的场景后，用带 AssistActivity 的任务重新唤出助理，任务历史只剩 `AssistActivity`，`com.android.documentsui` 页面被清除；随后清理了设备上由旧版本遗留的助理任务，并恢复默认数字助理设置与停止标记，手机回到桌面。
+- 构建：`BUILD SUCCESSFUL in 53s`，`:app:assembleDebug` 与 `:app:testDebugUnitTest` 同次执行，退出码 0。
+- 单元测试：19 个测试类共 129 项全部通过，0 失败。
+- APK：`app/build/outputs/apk/debug/app-debug.apk`（65,304,549 字节），SHA-256 `e14b36a1c90a55d9c3272e14fb0a541966f6d78dd94ee77b57787f44c1d2e254`；另存 `Download/LingTouch-app-debug-attachments.apk`（哈希一致）。
+- 未完成：按用户此前要求，新 APK 的安装与最终实机回归仍由用户执行；本次只完成实机复现、当前已安装版本的清理与代码修复验证。

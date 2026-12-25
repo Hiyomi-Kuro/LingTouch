@@ -50,7 +50,10 @@ data class AgentUiState(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val estimatedTokens: Int = 0,
-    val exactUsage: Boolean = false
+    val exactUsage: Boolean = false,
+    val maxApiRequests: Int = 0,
+    val deadlineAt: Long = 0L,
+    val budgetBlocked: Boolean = false
 ) {
     val isActive: Boolean
         get() = status == AgentStatus.PLANNING || status == AgentStatus.RUNNING ||
@@ -58,11 +61,19 @@ data class AgentUiState(
             status == AgentStatus.RECOVERING
 
     val budgetText: String
-        get() = TaskBudget(
-            apiRequests = apiRequests,
-            promptTokens = promptTokens,
-            completionTokens = completionTokens,
-            estimatedTokens = estimatedTokens,
-            exactUsage = exactUsage
-        ).displayText()
+        get() {
+            val usage = TaskBudget(
+                apiRequests = apiRequests,
+                promptTokens = promptTokens,
+                completionTokens = completionTokens,
+                estimatedTokens = estimatedTokens,
+                exactUsage = exactUsage
+            ).displayText()
+            val limits = mutableListOf<String>()
+            if (maxApiRequests > 0) limits.add("上限 API $maxApiRequests")
+            if (deadlineAt > 0L && startedAt > 0L) {
+                limits.add("时间上限 ${(deadlineAt - startedAt).coerceAtLeast(0L) / 60_000L} 分钟")
+            }
+            return if (limits.isEmpty()) usage else usage + " · " + limits.joinToString(" · ")
+        }
 }

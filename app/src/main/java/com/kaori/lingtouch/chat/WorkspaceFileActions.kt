@@ -40,6 +40,82 @@ class WorkspaceFileActions(
         else -> "未知工具：$name"
     }
 
+    /** Moves a selected batch into a destination while recording one grouped undo action. */
+    suspend fun moveFiles(paths: List<String>, destinationRoot: String): String = withContext(Dispatchers.IO) {
+        val normalized = paths.map(WorkFileTools::normalize)
+        require(normalized.isNotEmpty() && normalized.size <= 400) { "一次最多移动 400 个文件" }
+        require(normalized.distinct().size == normalized.size) { "移动清单中存在重复路径" }
+        val destination = WorkFileTools.normalize(destinationRoot)
+        require(destination.isNotBlank()) { "归档目录不能为空" }
+        data class PreparedMove(
+            val path: String,
+            val destinationPath: String,
+            val source: WorkFileTools.Entry,
+            val sourceParent: WorkFileTools.Entry,
+            val targetParent: WorkFileTools.Entry,
+            val before: ByteArray,
+            val sha256: String
+        )
+        data class CompletedMove(val item: PreparedMove, val movedUri: android.net.Uri)
+
+        val prepared = ArrayList<PreparedMove>(normalized.size)
+        var snapshotBytes = 0L
+        for (path in normalized) {
+            require(path != destination && !path.startsWith("${destination}/")) { "不能把归档目录中的文件再次归档：${path}" }
+            val source = files.resolve(path)
+            require(!source.isDir) { "暂不支持移动目录：${path}" }
+            if (source.size > MAX_UNDO_BYTES) throw IllegalStateException("文件超过移动撤销快照上限 4MB：${path}")
+            val destinationPath = "${destination}/${path}"
+            if (exists(destinationPath)) throw IllegalStateException("归档目标已存在：${destinationPath}")
+            val before = readBytes(path)
+            snapshotBytes += before.size
+            if (snapshotBytes > MAX_BATCH_UNDO_BYTES) throw IllegalStateException("本批移动的撤销快照超过 64 MB")
+            val sourceParent = files.resolve(path.substringBeforeLast('/', ""))
+            val targetParent = files.ensureDirectory(destinationPath.substringBeforeLast('/'))
+            prepared.add(PreparedMove(path, destinationPath, source, sourceParent, targetParent, before, sha256(before)))
+        }
+
+        val group = UUID.randomUUID().toString()
+        val moved = ArrayList<CompletedMove>()
+        try {
+            for (item in prepared) {
+                store.recordFileUndo(sessionId, files.treeUri.toString(), item.path, item.before, true, "", group)
+                store.recordFileUndo(sessionId, files.treeUri.toString(), item.destinationPath, null, false, item.sha256, group)
+                val movedUri = DocumentsContract.moveDocument(
+                    files.resolver, item.source.uri, item.sourceParent.uri, item.targetParent.uri
+                ) ?: throw IllegalStateException("当前目录服务拒绝移动：${item.path}")
+                moved.add(CompletedMove(item, movedUri))
+                if (exists(item.path) || !exists(item.destinationPath) || hash(item.destinationPath) != item.sha256) {
+                    throw IllegalStateException("移动后校验失败：${item.path}")
+                }
+            }
+        } catch (failure: Throwable) {
+            val rollbackErrors = ArrayList<String>()
+            for (completed in moved.asReversed()) {
+                val item = completed.item
+                runCatching {
+                    val current = runCatching { files.resolve(item.destinationPath) }.getOrNull()
+                    if (current == null && exists(item.path) && hash(item.path) == item.sha256) return@runCatching
+                    val uri = current?.uri ?: completed.movedUri
+                    DocumentsContract.moveDocument(files.resolver, uri, item.targetParent.uri, item.sourceParent.uri)
+                        ?: throw IllegalStateException("系统拒绝恢复文件")
+                    if (!exists(item.path) || exists(item.destinationPath) || hash(item.path) != item.sha256) {
+                        throw IllegalStateException("恢复后校验失败")
+                    }
+                }.onFailure { rollbackErrors.add("${item.path}：${it.message}") }
+            }
+            if (rollbackErrors.isEmpty()) {
+                store.deleteUndoGroup(group)
+                throw failure
+            }
+            throw IllegalStateException(
+                "批量移动中断，部分文件未能自动恢复；撤销记录已保留，可在文件改动面板中撤销：${rollbackErrors.joinToString("；")}",
+                failure
+            )
+        }
+        "已按清单移动 ${prepared.size} 个文件到 ${destination}；可在文件改动面板中撤销"
+    }
+
     suspend fun confirmationPreview(name: String, args: JSONObject): String? = when (name) {
         "apply_patch" -> previewPatch(parsePatches(args))
         "delete_file" -> {
@@ -474,6 +550,7 @@ class WorkspaceFileActions(
 
     companion object {
         private const val MAX_UNDO_BYTES = 4 * 1024 * 1024
+        private const val MAX_BATCH_UNDO_BYTES = 64 * 1024 * 1024
         private const val MAX_EDIT_BYTES = 2 * 1024 * 1024
         private const val MAX_WRITE_BYTES = 16 * 1024 * 1024
         private val SKIP_DIRS = setOf(".git", ".gradle", ".kotlin", ".idea", ".tmp", "build", "node_modules", ".cxx", "dist", "out")

@@ -21,7 +21,8 @@ class WorkFileTools(internal val context: Context, internal val treeUri: Uri, in
         val name: String,
         val isDir: Boolean,
         val size: Long,
-        val mime: String
+        val mime: String,
+        val modifiedAt: Long = 0L
     )
 
     internal data class Entry(
@@ -390,7 +391,8 @@ class WorkFileTools(internal val context: Context, internal val treeUri: Uri, in
         name = entry.name,
         isDir = entry.isDir,
         size = entry.size,
-        mime = entry.mime
+        mime = entry.mime,
+        modifiedAt = entry.modified
     )
 
     companion object {

@@ -42,7 +42,8 @@ class ChatEngine(
         modelOverride: String,
         userMessageId: Long,
         refsContext: String,
-        listener: Listener
+        listener: Listener,
+        images: List<ByteArray> = emptyList()
     ) {
         val model = resolveModel(modelOverride)
         if (model.isBlank()) {
@@ -56,7 +57,8 @@ class ChatEngine(
             system = ChatPrompts.chat(memory),
             history = history,
             currentUserId = userMessageId,
-            refsContext = refsContext
+            refsContext = refsContext,
+            currentImages = images
         )
         val outcome = api.chatStream(
             model = model,
@@ -91,8 +93,11 @@ class ChatEngine(
         refsContext: String,
         tools: WorkFileTools,
         listener: Listener,
-        resumeRunId: Long = 0
-    ) = workRunner.run(session, modelOverride, userMessageId, refsContext, tools, listener, resumeRunId)
+        resumeRunId: Long = 0,
+        images: List<ByteArray> = emptyList()
+    ) = workRunner.run(
+        session, modelOverride, userMessageId, refsContext, tools, listener, resumeRunId, images
+    )
 
     suspend fun pauseWork() = workRunner.pause()
     suspend fun resumeWork() = workRunner.resume()
@@ -105,14 +110,16 @@ class ChatEngine(
         system: String,
         history: List<ChatMessage>,
         currentUserId: Long,
-        refsContext: String
+        refsContext: String,
+        currentImages: List<ByteArray> = emptyList()
     ): List<ApiMessage> {
         val messages = ArrayList<ApiMessage>()
         messages.add(ApiMessage("system", system))
         history.takeLast(60).forEach { message ->
             if (message.id == 0L && message.content.isBlank()) return@forEach
+            val isCurrent = message.isUser && message.id == currentUserId
             val content = when {
-                message.isUser && message.id == currentUserId ->
+                isCurrent ->
                     listOf(message.content, refsContext)
                         .filter { it.isNotBlank() }
                         .joinToString("\n\n")
@@ -125,7 +132,8 @@ class ChatEngine(
             messages.add(
                 ApiMessage(
                     role = if (message.isAssistant) "assistant" else "user",
-                    text = content.take(24_000)
+                    text = content.take(24_000),
+                    images = if (isCurrent) currentImages else emptyList()
                 )
             )
         }

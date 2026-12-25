@@ -48,7 +48,8 @@ class WorkTaskRunner(
         refsContext: String,
         tools: WorkFileTools,
         listener: ChatEngine.Listener,
-        resumeRunId: Long = 0
+        resumeRunId: Long = 0,
+        images: List<ByteArray> = emptyList()
     ) {
         listener.onStart()
         val stored = if (resumeRunId > 0) withContext(Dispatchers.IO) { store.workRun(resumeRunId) }
@@ -95,7 +96,7 @@ class WorkTaskRunner(
                     }.getOrDefault(false)
                 }
             }
-            val messages = ArrayList(buildMessages(system, history, effectiveUserId, effectiveRefs))
+            val messages = ArrayList(buildMessages(system, history, effectiveUserId, effectiveRefs, images))
             val workspace = WorkspaceFileActions(tools, store, session.id)
             val reasoningAll = StringBuilder()
             var calls = run.toolCalls
@@ -267,18 +268,33 @@ class WorkTaskRunner(
         return updated
     }
 
-    private fun buildMessages(system: String, history: List<ChatMessage>, currentUserId: Long, refsContext: String): List<ApiMessage> {
+    private fun buildMessages(
+        system: String,
+        history: List<ChatMessage>,
+        currentUserId: Long,
+        refsContext: String,
+        currentImages: List<ByteArray> = emptyList()
+    ): List<ApiMessage> {
         val messages = ArrayList<ApiMessage>()
         messages.add(ApiMessage("system", system))
         history.takeLast(120).forEach { message ->
+            val isCurrent = message.isUser && message.id == currentUserId
             val content = when {
-                message.isUser && message.id == currentUserId -> listOf(message.content, refsContext).filter { it.isNotBlank() }.joinToString("\n\n")
+                isCurrent -> listOf(message.content, refsContext).filter { it.isNotBlank() }.joinToString("\n\n")
                 message.isUser -> message.content
                 message.isAssistant -> message.content
                 message.isTool -> "工具结果：\n${message.content}"
                 else -> ""
             }
-            if (content.isNotBlank()) messages.add(ApiMessage(if (message.isAssistant) "assistant" else "user", content.take(24_000)))
+            if (content.isNotBlank()) {
+                messages.add(
+                    ApiMessage(
+                        role = if (message.isAssistant) "assistant" else "user",
+                        text = content.take(24_000),
+                        images = if (isCurrent) currentImages else emptyList()
+                    )
+                )
+            }
         }
         return messages
     }

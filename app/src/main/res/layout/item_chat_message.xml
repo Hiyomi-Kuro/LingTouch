@@ -74,6 +74,15 @@
             android:textSize="14sp" />
 
         <TextView
+            android:id="@+id/chatAttachments"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/lt_primary"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/chatSteps"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
