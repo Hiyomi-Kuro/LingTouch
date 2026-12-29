@@ -1,0 +1,102 @@
+name: Build and Release Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build app-debug.apk
+        run: ./gradlew --no-daemon -Pandroid.aapt2FromMavenOverride="$ANDROID_HOME/build-tools/36.0.0/aapt2" :app:assembleDebug
+
+      - name: Prepare app-debug.apk
+        run: |
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$apk" ]; then
+            echo "未找到调试包：$apk" >&2
+            exit 1
+          fi
+          cp "$apk" app-debug.apk
+          ls -lh app-debug.apk
+
+      - name: Verify APK signing certificate and package
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/36.0.0"
+          cert_sha256="$("$build_tools/apksigner" verify --print-certs app-debug.apk | sed -n 's/^.*certificate SHA-256 digest: //p' | head -n 1 | tr -d ':')"
+          expected_sha256="20e9e4a16e8e4ff83b8963d943d87b2563ee4359f59e079da63c8a0df3c2ee4d"
+          echo "APK signer SHA-256: $cert_sha256"
+          if [ "$(printf '%s' "$cert_sha256" | tr '[:upper:]' '[:lower:]')" != "$expected_sha256" ]; then
+            echo "APK does not use the project's debug keystore" >&2
+            exit 1
+          fi
+          package_line="$("$build_tools/aapt" dump badging app-debug.apk | grep '^package:')"
+          echo "$package_line"
+          if ! grep -qF "name='com.kaori.lingtouch'" <<< "$package_line"; then
+            echo "Unexpected APK package name" >&2
+            exit 1
+          fi
+          if ! grep -qF "versionName='1.0'" <<< "$package_line"; then
+            echo "Unexpected APK version" >&2
+            exit 1
+          fi
+
+      - name: Upload app-debug.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app-debug.apk
+          if-no-files-found: error
+
+      - name: Create or update GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-debug
+          name: LingTouch v1.0 Debug
+          target_commitish: ${{ github.sha }}
+          body: |
+            LingTouch Android debug build compiled by GitHub Actions.
+
+            - Version: `1.0`
+            - Commit: `${{ github.sha }}`
+            - Package: `com.kaori.lingtouch`
+            - Signing: project `keystore/debug.keystore`
+          files: app-debug.apk
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: true
